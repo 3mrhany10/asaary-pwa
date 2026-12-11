@@ -109,6 +109,8 @@ form.buy input{padding:12px;border-radius:12px;border:1px solid var(--line);back
 form.buy .btn,form.buy input.wide{grid-column:1/-1}
 .tag-new{display:inline-block;background:var(--accent);color:#1f1300;font-weight:800;font-size:12px;padding:3px 10px;border-radius:99px}
 .hint{color:var(--muted);font-size:14px;line-height:1.6;margin:4px 0 12px}
+form.buy select{padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--card);width:100%;min-width:0}
+.wide-hint{grid-column:1/-1;margin:0;font-size:13px}
 .hist{list-style:none;margin:0;padding:0}
 .hist li{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:6px}
 .hist .d{flex:1;font-size:14px}
@@ -352,12 +354,24 @@ function closeSheet() {
   if (curView === 'list') renderList();
 }
 
-function changeText(prev, price) {
-  if (!prev) return `اتسجّل ${fmt(price)}`;
-  const diff = price - prev.price;
-  if (Math.abs(diff) < 0.005) return `اتسجّل ${fmt(price)} — نفس سعر آخر مرة`;
-  const pct = Math.abs(diff / prev.price * 100).toFixed(1).replace(/\.0$/, '');
-  return `اتسجّل ${fmt(price)} — ${diff > 0 ? 'زاد' : 'نقص'} ${fmt(Math.abs(diff))} (${pct}%) عن آخر مرة`;
+// ---- وزن وسعر الكيلو ----
+const toKg = (w, u) => (u === 'g' ? w / 1000 : w);
+const unitPrice = (h) => (h && h.weight > 0 ? h.price / toKg(h.weight, h.wunit || 'kg') : null);
+const fmtW = (h) => `${Number(h.weight).toLocaleString('en-US', { maximumFractionDigits: 3 })} ${h.wunit === 'g' ? 'جم' : 'كجم'}`;
+
+function changeText(prev, cur) {
+  const cu = unitPrice(cur), pu = prev ? unitPrice(prev) : null;
+  const base = cu !== null
+    ? `اتسجّل ${fmt(cur.price)} (${fmtW(cur)}) — الكيلو بـ ${fmt(cu)}`
+    : `اتسجّل ${fmt(cur.price)}`;
+  if (!prev) return base;
+  if ((cu === null) !== (pu === null)) return base; // واحد بالوزن والتاني لأ، مينفعش نقارن
+  const byKg = cu !== null;
+  const a = byKg ? pu : prev.price, b = byKg ? cu : cur.price;
+  const diff = b - a;
+  if (Math.abs(diff) < 0.005) return `${base} — نفس سعر آخر مرة`;
+  const pct = Math.abs(diff / a * 100).toFixed(1).replace(/\.0$/, '');
+  return `${base} — ${byKg ? 'سعر الكيلو ' : ''}${diff > 0 ? 'زاد' : 'نقص'} ${fmt(Math.abs(diff))} (${pct}%) عن آخر مرة`;
 }
 
 async function openProduct(code) {
@@ -371,37 +385,49 @@ async function openProduct(code) {
 
 function renderSheet(code, prod, hist) {
   const last = hist[0];
-  const prices = hist.map((h) => h.price);
-  const min = prices.length ? Math.min(...prices) : 0, max = prices.length ? Math.max(...prices) : 0;
-  const minRow = hist.find((h) => h.price === min);
+  const isNew = hist.length === 0; // أول مرة يتعمله سكان (أو ملوش أي سعر متسجّل)
+  const byKg = last ? unitPrice(last) !== null : false;
+  const series = hist.filter((h) => (unitPrice(h) !== null) === byKg).map((h) => (byKg ? unitPrice(h) : h.price));
+  const min = series.length ? Math.min(...series) : 0, max = series.length ? Math.max(...series) : 0;
+  const defUnit = (hist.find((h) => h.weight > 0) || {}).wunit || 'kg';
 
   const lastBlock = last
     ? `<div class="last"><small>آخر سعر اشتريت بيه</small><div class="big">${fmt(last.price)}</div>
+         ${last.weight > 0 ? `<small>${esc(fmtW(last))} · الكيلو بـ ${fmt(unitPrice(last))}</small>` : ''}
          <small>${esc(fmtDate(last.date))} · ${esc(ago(last.date))}</small></div>`
     : `<div class="last new"><small>منتج جديد</small><div class="big" style="font-size:20px">لسه ماسجلتش له سعر</div></div>`;
 
-  const stats = hist.length > 1
+  const stats = series.length > 1
     ? `<div class="stats">
-         <div>أقل سعر<b>${fmt(min)}</b></div>
-         <div>أعلى سعر<b>${fmt(max)}</b></div>
+         <div>${byKg ? 'أقل سعر للكيلو' : 'أقل سعر'}<b>${fmt(min)}</b></div>
+         <div>${byKg ? 'أعلى سعر للكيلو' : 'أعلى سعر'}<b>${fmt(max)}</b></div>
          <div>مرات الشراء<b>${hist.length}</b></div>
        </div>` : '';
 
   const histHtml = hist.map((h, i) => {
-    const older = hist[i + 1];
+    const hu = unitPrice(h);
+    // بنقارن بأقدم عملية من نفس النوع (بالوزن مع بالوزن، وإجمالي مع إجمالي)
+    const older = hist.slice(i + 1).find((o) => (unitPrice(o) !== null) === (hu !== null));
     let badge = '';
     if (older) {
-      const diff = h.price - older.price;
+      const diff = hu !== null ? hu - unitPrice(older) : h.price - older.price;
       if (Math.abs(diff) >= 0.005) {
-        badge = `<span class="badge ${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '▲' : '▼'} ${fmt(Math.abs(diff))}</span>`;
+        badge = `<span class="badge ${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '▲' : '▼'} ${fmt(Math.abs(diff))}${hu !== null ? ' /كجم' : ''}</span>`;
       }
     }
-    return `<li><div class="d">${esc(fmtDate(h.date))}<small>${esc(ago(h.date))}</small></div>
+    const extra = hu !== null ? ` · ${fmtW(h)} · الكيلو ${fmt(hu)}` : '';
+    return `<li><div class="d">${esc(fmtDate(h.date))}<small>${esc(ago(h.date))}${esc(extra)}</small></div>
       ${badge}<span class="pr">${fmt(h.price)}</span>
       <button class="x" data-del="${h.id}" aria-label="حذف">✕</button></li>`;
   }).join('');
 
-  const isNew = hist.length === 0; // أول مرة يتعمله سكان (أو ملوش أي سعر متسجّل)
+  const weightFields = `
+      <input id="f-weight" type="text" inputmode="decimal" placeholder="الوزن (لو بالوزن)" autocomplete="off">
+      <select id="f-wunit" aria-label="وحدة الوزن">
+        <option value="kg"${defUnit === 'kg' ? ' selected' : ''}>كجم</option>
+        <option value="g"${defUnit === 'g' ? ' selected' : ''}>جم</option>
+      </select>
+      <p class="hint wide-hint">لو اشتريته بالوزن اكتب الوزن، وأنا أحسبلك سعر الكيلو.</p>`;
 
   $('#sheet-in').innerHTML = isNew ? `
     <div class="grab"></div>
@@ -411,8 +437,9 @@ function renderSheet(code, prod, hist) {
     <p class="hint">الباركود ده لسه ماتسجّلش. اكتب اسم المنتج وسعره وتاريخ الشراء.</p>
     <form class="buy" id="buy">
       <input class="wide" id="p-name" placeholder="اسم المنتج" value="${esc(prod ? prod.name : '')}" autocomplete="off" required>
-      <input id="f-price" type="text" inputmode="decimal" placeholder="السعر" autocomplete="off" required>
+      <input id="f-price" type="text" inputmode="decimal" placeholder="السعر اللي دفعته" autocomplete="off" required>
       <input id="f-date" type="date" value="${today()}">
+      ${weightFields}
       <button class="btn" type="submit">حفظ المنتج</button>
     </form>
     <div class="sheet-actions">
@@ -423,8 +450,9 @@ function renderSheet(code, prod, hist) {
     <div class="code">${esc(code)}</div>
     ${lastBlock}${stats}
     <form class="buy" id="buy">
-      <input id="f-price" type="text" inputmode="decimal" placeholder="سعر الشراء" autocomplete="off" required>
+      <input id="f-price" type="text" inputmode="decimal" placeholder="السعر اللي دفعته" autocomplete="off" required>
       <input id="f-date" type="date" value="${today()}">
+      ${weightFields}
       <button class="btn" type="submit">سجّل شراء</button>
     </form>
     <h3>السجل</h3><ul class="hist">${histHtml}</ul>
@@ -443,11 +471,18 @@ function renderSheet(code, prod, hist) {
     if (isNew && !name) { toast('اكتب اسم المنتج'); nameEl.focus(); return; }
     const price = parseNum($('#f-price').value);
     if (!(price > 0)) { toast('اكتب سعر صحيح'); return; }
+    const wRaw = $('#f-weight').value.trim();
+    const weight = wRaw ? parseNum(wRaw) : 0;
+    if (wRaw && !(weight > 0)) { toast('اكتب وزن صحيح'); return; }
     const date = $('#f-date').value || today();
+    const rec = { code, price, date, ts: Date.now() };
+    if (weight > 0) { rec.weight = weight; rec.wunit = $('#f-wunit').value; }
     await ensureProduct(code, name);
-    await addPurchase({ code, price, date, ts: Date.now() });
-    const msg = isNew ? `اتضاف "${name}" — ${fmt(price)}` : changeText(last, price);
-    closeSheet(); toast(msg, 4500);
+    await addPurchase(rec);
+    const msg = isNew
+      ? `اتضاف "${name}" — ${fmt(price)}${weight > 0 ? ` (${fmtW(rec)}) — الكيلو بـ ${fmt(unitPrice(rec))}` : ''}`
+      : changeText(last, rec);
+    closeSheet(); toast(msg, 5500);
   });
 
   $('#s-close').addEventListener('click', closeSheet);
@@ -508,7 +543,7 @@ async function renderList() {
   box.innerHTML = rows.map((r) => `
     <button class="item" data-code="${esc(r.code)}">
       <div class="t"><div class="n">${esc(r.name || 'منتج بدون اسم')}</div><div class="c">${esc(r.code)}</div></div>
-      <div class="p">${r.last ? `<b>${fmt(r.last.price)}</b><span>${esc(ago(r.last.date))}</span>` : '<span>بدون سعر</span>'}</div>
+      <div class="p">${r.last ? `<b>${fmt(r.last.price)}</b><span>${esc(ago(r.last.date))}${unitPrice(r.last) !== null ? ' · الكيلو ' + fmt(unitPrice(r.last)) : ''}</span>` : '<span>بدون سعر</span>'}</div>
     </button>`).join('');
 }
 
@@ -548,8 +583,11 @@ async function exportCSV() {
   const [products, purchases] = await Promise.all([allProducts(), allPurchases()]);
   const names = new Map(products.map((p) => [p.code, p.name]));
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const lines = ['code,name,price,date'].concat(
-    purchases.sort(sortDesc).map((p) => [q(p.code), q(names.get(p.code) || ''), p.price, p.date].join(','))
+  const lines = ['code,name,price,date,weight,unit,price_per_kg'].concat(
+    purchases.sort(sortDesc).map((p) => {
+      const u = unitPrice(p);
+      return [q(p.code), q(names.get(p.code) || ''), p.price, p.date, p.weight || '', p.weight ? (p.wunit || 'kg') : '', u === null ? '' : +u.toFixed(2)].join(',');
+    })
   );
   await saveFile(`asaary-${today()}.csv`, 'text/csv', '﻿' + lines.join('\n'));
 }
@@ -558,17 +596,20 @@ async function importJSON(file) {
   try { data = JSON.parse(await file.text()); } catch (_) { toast('الملف مش صالح'); return; }
   if (!data || !Array.isArray(data.products) || !Array.isArray(data.purchases)) { toast('ده مش ملف نسخة احتياطية من التطبيق'); return; }
   const have = await allPurchases();
-  const seen = new Set(have.map((p) => `${p.code}|${p.date}|${p.price}`));
+  const seen = new Set(have.map((p) => `${p.code}|${p.date}|${p.price}|${p.weight || 0}`));
   const t = db.transaction(['products', 'purchases'], 'readwrite');
   const ps = t.objectStore('products'), pu = t.objectStore('purchases');
   let addedP = 0;
   data.products.forEach((p) => { if (p && p.code) ps.put({ code: String(p.code), name: p.name || '', created: p.created || Date.now() }); });
   data.purchases.forEach((p) => {
     if (!p || !p.code || !(Number(p.price) > 0) || !p.date) return;
-    const key = `${p.code}|${p.date}|${Number(p.price)}`;
+    const w = Number(p.weight) > 0 ? Number(p.weight) : 0;
+    const key = `${p.code}|${p.date}|${Number(p.price)}|${w}`;
     if (seen.has(key)) return;
     seen.add(key);
-    pu.add({ code: String(p.code), price: Number(p.price), date: String(p.date), ts: p.ts || Date.now() });
+    const rec = { code: String(p.code), price: Number(p.price), date: String(p.date), ts: p.ts || Date.now() };
+    if (w) { rec.weight = w; rec.wunit = p.wunit === 'g' ? 'g' : 'kg'; }
+    pu.add(rec);
     addedP++;
   });
   await txDone(t);
