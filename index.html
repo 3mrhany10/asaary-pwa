@@ -111,6 +111,21 @@ form.buy .btn,form.buy input.wide{grid-column:1/-1}
 .hint{color:var(--muted);font-size:14px;line-height:1.6;margin:4px 0 12px}
 form.buy select{padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--card);width:100%;min-width:0}
 .wide-hint{grid-column:1/-1;margin:0;font-size:13px}
+.cmp{list-style:none;margin:0;padding:0}
+.cmp li{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:6px}
+.cmp .d{flex:1;font-size:14px}.cmp .d small{color:var(--muted);display:block;font-size:12px}.cmp .pr{font-weight:700}
+.cat{width:100%;border:1px dashed var(--line);background:transparent;border-radius:10px;padding:8px 10px;font-size:14px;margin:2px 0 8px;outline:none}
+.chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;margin-bottom:10px;-webkit-overflow-scrolling:touch}
+.chip{flex:none;border:1px solid var(--line);background:var(--card);border-radius:99px;padding:7px 14px;font-size:14px;font-weight:600}
+.chip small{opacity:.7;font-weight:500}
+.chip.on{background:var(--brand);color:var(--brand-ink);border-color:var(--brand)}
+.item .ct{font-size:12px;color:var(--brand);font-weight:600}
+.chart-card{margin-top:12px}.chart-card h3{margin:0 0 6px}
+.chart{width:100%;height:auto;display:block}
+.chart .grid{stroke:var(--line);stroke-width:1}
+.chart .ln{fill:none;stroke:var(--brand);stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
+.chart circle{fill:var(--brand)}
+.chart text{fill:var(--muted);font-size:11px;font-family:inherit}
 .hist{list-style:none;margin:0;padding:0}
 .hist li{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:6px}
 .hist .d{flex:1;font-size:14px}
@@ -148,7 +163,8 @@ form.buy select{padding:12px;border-radius:12px;border:1px solid var(--line);bac
     <section class="view" id="view-list">
       <div class="page">
         <h1>المنتجات</h1>
-        <input class="search" id="search" type="search" placeholder="دوّر بالاسم أو الكود" autocomplete="off">
+        <div class="chips" id="chips" style="display:none"></div>
+        <input class="search" id="search" type="search" placeholder="دوّر بالاسم أو الكود أو التصنيف" autocomplete="off">
         <div id="list"></div>
       </div>
     </section>
@@ -263,12 +279,16 @@ const allPurchases = () => reqP(store('purchases').getAll());
 const purchasesOf = (code) => reqP(store('purchases').index('code').getAll(code));
 const addPurchase = (p) => reqP(store('purchases', 'readwrite').add(p));
 const delPurchase = (id) => reqP(store('purchases', 'readwrite').delete(id));
+const putPurchase = (p) => reqP(store('purchases', 'readwrite').put(p));
 function txDone(t) { return new Promise((res, rej) => { t.oncomplete = res; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); }
 
-async function ensureProduct(code, name) {
+async function ensureProduct(code, name, category) {
   const cur = await getProduct(code);
-  if (!cur) return putProduct({ code, name: name || '', created: Date.now() });
-  if (name !== undefined && name !== cur.name) return putProduct({ ...cur, name });
+  if (!cur) return putProduct({ code, name: name || '', category: category || '', created: Date.now() });
+  const upd = { ...cur };
+  if (name !== undefined) upd.name = name;
+  if (category !== undefined) upd.category = category;
+  if (upd.name !== cur.name || (upd.category || '') !== (cur.category || '')) return putProduct(upd);
 }
 async function deleteProduct(code) {
   const list = await purchasesOf(code);
@@ -379,22 +399,98 @@ async function openProduct(code) {
   stopScan();
   sheetOpen = true;
   const [prod, listRaw] = await Promise.all([getProduct(code), purchasesOf(code)]);
+  await refreshStores();
   renderSheet(code, prod, listRaw.sort(sortDesc));
   showSheet();
+}
+
+// ---- الأماكن ----
+let storesCache = [];
+let catsCache = [];
+const DEFAULT_CATS = ['ألبان', 'خضار', 'فاكهة', 'لحوم ودواجن', 'مخبوزات', 'مشروبات', 'معلبات', 'منظفات', 'أخرى'];
+async function refreshStores() {
+  const [all, prods] = await Promise.all([allPurchases(), allProducts()]);
+  const n = new Map();
+  all.forEach((p) => { if (p.store) n.set(p.store, (n.get(p.store) || 0) + 1); });
+  storesCache = [...n.entries()].sort((x, y) => y[1] - x[1]).map((e) => e[0]);
+  const c = new Map();
+  prods.forEach((p) => { if (p.category) c.set(p.category, (c.get(p.category) || 0) + 1); });
+  catsCache = [...c.entries()].sort((x, y) => y[1] - x[1]).map((e) => e[0]).concat(DEFAULT_CATS.filter((d) => !c.has(d)));
+}
+const catsDatalist = () => `<datalist id="cats">${catsCache.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`;
+function storeDefault(last) {
+  let v = ''; try { v = localStorage.getItem('lastStore') || ''; } catch (_) {}
+  return v || (last && last.store) || '';
+}
+
+// ---- رسم بياني بسيط (SVG) لتطور السعر ----
+function chartSvg(pts) {
+  const W = 340, H = 150, L = 10, R = 10, T = 22, B = 24;
+  const vs = pts.map((p) => p.v);
+  const mn = Math.min(...vs), mx = Math.max(...vs);
+  let lo = mn, hi = mx; if (hi - lo < 0.01) { lo -= 1; hi += 1; }
+  const t0 = pts[0].t, t1 = pts[pts.length - 1].t, span = t1 - t0;
+  const xy = pts.map((p, i) => [
+    L + (span > 0 ? (p.t - t0) / span : i / (pts.length - 1)) * (W - L - R),
+    T + (1 - (p.v - lo) / (hi - lo)) * (H - T - B)
+  ]);
+  const path = xy.map((c, i) => `${i ? 'L' : 'M'}${c[0].toFixed(1)} ${c[1].toFixed(1)}`).join(' ');
+  const num = (v) => Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
+  const marks = new Set([vs.indexOf(mn), vs.indexOf(mx), vs.length - 1]);
+  const labels = [...marks].map((i) => {
+    const [x, y] = xy[i];
+    const anchor = x < 50 ? 'start' : x > W - 50 ? 'end' : 'middle';
+    return `<text x="${x.toFixed(1)}" y="${(y - 8).toFixed(1)}" text-anchor="${anchor}">${num(vs[i])}</text>`;
+  }).join('');
+  const dl = (t) => { const d = new Date(t); return `${d.getDate()}/${d.getMonth() + 1}/${String(d.getFullYear()).slice(2)}`; };
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="تطور السعر" style="direction:ltr">
+    <line class="grid" x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}"/>
+    <path class="ln" d="${path}"/>
+    ${xy.map((c) => `<circle cx="${c[0].toFixed(1)}" cy="${c[1].toFixed(1)}" r="3.5"/>`).join('')}
+    ${labels}
+    <text x="${L}" y="${H - 6}" text-anchor="start">${dl(t0)}</text>
+    ${span > 0 ? `<text x="${W - R}" y="${H - 6}" text-anchor="end">${dl(t1)}</text>` : ''}
+  </svg>`;
+}
+
+function weightStoreFields(unit, storeVal, weightVal) {
+  return `
+      <input id="f-weight" type="text" inputmode="decimal" placeholder="الوزن (لو بالوزن)" autocomplete="off" value="${weightVal ? esc(weightVal) : ''}">
+      <select id="f-wunit" aria-label="وحدة الوزن">
+        <option value="kg"${unit === 'kg' ? ' selected' : ''}>كجم</option>
+        <option value="g"${unit === 'g' ? ' selected' : ''}>جم</option>
+      </select>
+      <p class="hint wide-hint">لو اشتريته بالوزن اكتب الوزن، وأنا أحسبلك سعر الكيلو.</p>
+      <input class="wide" id="f-store" list="stores" placeholder="المكان (اختياري) مثلاً كارفور" autocomplete="off" value="${esc(storeVal)}">
+      <datalist id="stores">${storesCache.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+      ${catsDatalist()}`;
+}
+function readForm() {
+  const wRaw = $('#f-weight').value.trim();
+  return {
+    price: parseNum($('#f-price').value),
+    wRaw, weight: wRaw ? parseNum(wRaw) : 0,
+    wunit: $('#f-wunit').value,
+    date: $('#f-date').value || today(),
+    store: $('#f-store').value.trim()
+  };
 }
 
 function renderSheet(code, prod, hist) {
   const last = hist[0];
   const isNew = hist.length === 0; // أول مرة يتعمله سكان (أو ملوش أي سعر متسجّل)
   const byKg = last ? unitPrice(last) !== null : false;
-  const series = hist.filter((h) => (unitPrice(h) !== null) === byKg).map((h) => (byKg ? unitPrice(h) : h.price));
+  const eff = (h) => (byKg ? unitPrice(h) : h.price);
+  const sameKind = hist.filter((h) => (unitPrice(h) !== null) === byKg);
+  const series = sameKind.map(eff);
   const min = series.length ? Math.min(...series) : 0, max = series.length ? Math.max(...series) : 0;
   const defUnit = (hist.find((h) => h.weight > 0) || {}).wunit || 'kg';
+  const defStore = storeDefault(last);
 
   const lastBlock = last
     ? `<div class="last"><small>آخر سعر اشتريت بيه</small><div class="big">${fmt(last.price)}</div>
          ${last.weight > 0 ? `<small>${esc(fmtW(last))} · الكيلو بـ ${fmt(unitPrice(last))}</small>` : ''}
-         <small>${esc(fmtDate(last.date))} · ${esc(ago(last.date))}</small></div>`
+         <small>${esc(fmtDate(last.date))} · ${esc(ago(last.date))}${last.store ? ' · ' + esc(last.store) : ''}</small></div>`
     : `<div class="last new"><small>منتج جديد</small><div class="big" style="font-size:20px">لسه ماسجلتش له سعر</div></div>`;
 
   const stats = series.length > 1
@@ -403,6 +499,19 @@ function renderSheet(code, prod, hist) {
          <div>${byKg ? 'أعلى سعر للكيلو' : 'أعلى سعر'}<b>${fmt(max)}</b></div>
          <div>مرات الشراء<b>${hist.length}</b></div>
        </div>` : '';
+
+  const chartHtml = series.length > 1
+    ? `<div class="card chart-card"><h3>${byKg ? 'تطور سعر الكيلو' : 'تطور السعر'}</h3>${chartSvg(sameKind.slice().reverse().map((h) => ({ t: parseDate(h.date).getTime(), v: eff(h) })))}</div>`
+    : '';
+
+  // آخر سعر في كل مكان (من نفس النوع)
+  const byStore = new Map();
+  sameKind.forEach((h) => { if (h.store && !byStore.has(h.store)) byStore.set(h.store, h); });
+  const storeRows = [...byStore.entries()].map(([name, h]) => ({ name, h, v: eff(h) })).sort((x, y) => x.v - y.v);
+  const cmpHtml = storeRows.length > 1
+    ? `<h3>آخر سعر في كل مكان${byKg ? ' (للكيلو)' : ''}</h3><ul class="cmp">${storeRows.map((r, i) =>
+        `<li><div class="d">${esc(r.name)}<small>${esc(ago(r.h.date))}</small></div>${i === 0 ? '<span class="badge down">الأرخص</span>' : ''}<span class="pr">${fmt(r.v)}</span></li>`).join('')}</ul>`
+    : '';
 
   const histHtml = hist.map((h, i) => {
     const hu = unitPrice(h);
@@ -415,19 +524,12 @@ function renderSheet(code, prod, hist) {
         badge = `<span class="badge ${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '▲' : '▼'} ${fmt(Math.abs(diff))}${hu !== null ? ' /كجم' : ''}</span>`;
       }
     }
-    const extra = hu !== null ? ` · ${fmtW(h)} · الكيلو ${fmt(hu)}` : '';
+    const extra = (hu !== null ? ` · ${fmtW(h)} · الكيلو ${fmt(hu)}` : '') + (h.store ? ` · ${h.store}` : '');
     return `<li><div class="d">${esc(fmtDate(h.date))}<small>${esc(ago(h.date))}${esc(extra)}</small></div>
       ${badge}<span class="pr">${fmt(h.price)}</span>
+      <button class="x" data-edit="${h.id}" aria-label="تعديل">✎</button>
       <button class="x" data-del="${h.id}" aria-label="حذف">✕</button></li>`;
   }).join('');
-
-  const weightFields = `
-      <input id="f-weight" type="text" inputmode="decimal" placeholder="الوزن (لو بالوزن)" autocomplete="off">
-      <select id="f-wunit" aria-label="وحدة الوزن">
-        <option value="kg"${defUnit === 'kg' ? ' selected' : ''}>كجم</option>
-        <option value="g"${defUnit === 'g' ? ' selected' : ''}>جم</option>
-      </select>
-      <p class="hint wide-hint">لو اشتريته بالوزن اكتب الوزن، وأنا أحسبلك سعر الكيلو.</p>`;
 
   $('#sheet-in').innerHTML = isNew ? `
     <div class="grab"></div>
@@ -437,9 +539,10 @@ function renderSheet(code, prod, hist) {
     <p class="hint">الباركود ده لسه ماتسجّلش. اكتب اسم المنتج وسعره وتاريخ الشراء.</p>
     <form class="buy" id="buy">
       <input class="wide" id="p-name" placeholder="اسم المنتج" value="${esc(prod ? prod.name : '')}" autocomplete="off" required>
+      <input class="wide" id="p-cat" list="cats" placeholder="التصنيف (اختياري) مثلاً ألبان" value="${esc(prod ? prod.category || '' : '')}" autocomplete="off">
       <input id="f-price" type="text" inputmode="decimal" placeholder="السعر اللي دفعته" autocomplete="off" required>
       <input id="f-date" type="date" value="${today()}">
-      ${weightFields}
+      ${weightStoreFields(defUnit, defStore, '')}
       <button class="btn" type="submit">حفظ المنتج</button>
     </form>
     <div class="sheet-actions">
@@ -447,40 +550,46 @@ function renderSheet(code, prod, hist) {
     </div>` : `
     <div class="grab"></div>
     <input class="name" id="p-name" placeholder="اسم المنتج (اختياري)" value="${esc(prod ? prod.name : '')}" autocomplete="off">
+    <input class="cat" id="p-cat" list="cats" placeholder="التصنيف (اختياري) مثلاً ألبان" value="${esc(prod ? prod.category || '' : '')}" autocomplete="off">
     <div class="code">${esc(code)}</div>
     ${lastBlock}${stats}
     <form class="buy" id="buy">
       <input id="f-price" type="text" inputmode="decimal" placeholder="السعر اللي دفعته" autocomplete="off" required>
       <input id="f-date" type="date" value="${today()}">
-      ${weightFields}
+      ${weightStoreFields(defUnit, defStore, '')}
       <button class="btn" type="submit">سجّل شراء</button>
     </form>
+    ${chartHtml}${cmpHtml}
     <h3>السجل</h3><ul class="hist">${histHtml}</ul>
     <div class="sheet-actions">
       <button class="btn line" id="s-close" type="button">إغلاق</button>
       <button class="btn danger" id="s-del" type="button">حذف المنتج</button>
     </div>`;
 
-  const nameEl = $('#p-name');
-  if (!isNew) nameEl.addEventListener('change', async () => { await ensureProduct(code, nameEl.value.trim()); });
-  else setTimeout(() => { if (sheetOpen && nameEl.isConnected && !nameEl.value) nameEl.focus(); }, 400);
+  const nameEl = $('#p-name'), catEl = $('#p-cat');
+  if (!isNew) {
+    nameEl.addEventListener('change', async () => { await ensureProduct(code, nameEl.value.trim()); });
+    catEl.addEventListener('change', async () => {
+      await ensureProduct(code, undefined, catEl.value.trim());
+      await refreshStores();
+      if (curView === 'list') renderList();
+    });
+  } else setTimeout(() => { if (sheetOpen && nameEl.isConnected && !nameEl.value) nameEl.focus(); }, 400);
 
   $('#buy').addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = nameEl.value.trim();
     if (isNew && !name) { toast('اكتب اسم المنتج'); nameEl.focus(); return; }
-    const price = parseNum($('#f-price').value);
-    if (!(price > 0)) { toast('اكتب سعر صحيح'); return; }
-    const wRaw = $('#f-weight').value.trim();
-    const weight = wRaw ? parseNum(wRaw) : 0;
-    if (wRaw && !(weight > 0)) { toast('اكتب وزن صحيح'); return; }
-    const date = $('#f-date').value || today();
-    const rec = { code, price, date, ts: Date.now() };
-    if (weight > 0) { rec.weight = weight; rec.wunit = $('#f-wunit').value; }
-    await ensureProduct(code, name);
+    const f = readForm();
+    if (!(f.price > 0)) { toast('اكتب سعر صحيح'); return; }
+    if (f.wRaw && !(f.weight > 0)) { toast('اكتب وزن صحيح'); return; }
+    const rec = { code, price: f.price, date: f.date, ts: Date.now() };
+    if (f.weight > 0) { rec.weight = f.weight; rec.wunit = f.wunit; }
+    if (f.store) { rec.store = f.store; try { localStorage.setItem('lastStore', f.store); } catch (_) {} }
+    await ensureProduct(code, name, catEl.value.trim());
     await addPurchase(rec);
     const msg = isNew
-      ? `اتضاف "${name}" — ${fmt(price)}${weight > 0 ? ` (${fmtW(rec)}) — الكيلو بـ ${fmt(unitPrice(rec))}` : ''}`
+      ? `اتضاف "${name}" — ${fmt(f.price)}${f.weight > 0 ? ` (${fmtW(rec)}) — الكيلو بـ ${fmt(unitPrice(rec))}` : ''}`
       : changeText(last, rec);
     closeSheet(); toast(msg, 5500);
   });
@@ -491,12 +600,51 @@ function renderSheet(code, prod, hist) {
     if (!confirm('تمسح المنتج ده وكل أسعاره؟')) return;
     await deleteProduct(code); closeSheet(); toast('اتمسح');
   });
+  $('#sheet-in').querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
+    const rec = hist.find((h) => h.id === Number(b.dataset.edit));
+    if (rec) renderEdit(code, rec);
+  }));
   $('#sheet-in').querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
     if (!confirm('تمسح السعر ده؟')) return;
     await delPurchase(Number(b.dataset.del));
+    await refreshStores();
     const [p2, l2] = await Promise.all([getProduct(code), purchasesOf(code)]);
     renderSheet(code, p2, l2.sort(sortDesc));
   }));
+}
+
+// تعديل عملية شراء متسجّلة (السعر، التاريخ، الوزن، المكان)
+function renderEdit(code, rec) {
+  $('#sheet-in').innerHTML = `
+    <div class="grab"></div>
+    <h1 style="font-size:20px;margin:4px 0 2px">تعديل عملية شراء</h1>
+    <div class="code">${esc(code)}</div>
+    <form class="buy" id="edit">
+      <input id="f-price" type="text" inputmode="decimal" placeholder="السعر اللي دفعته" value="${esc(rec.price)}" autocomplete="off" required>
+      <input id="f-date" type="date" value="${esc(rec.date)}">
+      ${weightStoreFields(rec.wunit || 'kg', rec.store || '', rec.weight || '')}
+      <button class="btn" type="submit">حفظ التعديل</button>
+    </form>
+    <div class="sheet-actions"><button class="btn line" id="e-cancel" type="button">رجوع</button></div>`;
+  const back = async () => {
+    const [p2, l2] = await Promise.all([getProduct(code), purchasesOf(code)]);
+    renderSheet(code, p2, l2.sort(sortDesc));
+  };
+  $('#e-cancel').addEventListener('click', back);
+  $('#edit').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = readForm();
+    if (!(f.price > 0)) { toast('اكتب سعر صحيح'); return; }
+    if (f.wRaw && !(f.weight > 0)) { toast('اكتب وزن صحيح'); return; }
+    const upd = { ...rec, price: f.price, date: f.date };
+    delete upd.weight; delete upd.wunit; delete upd.store;
+    if (f.weight > 0) { upd.weight = f.weight; upd.wunit = f.wunit; }
+    if (f.store) upd.store = f.store;
+    await putPurchase(upd);
+    await refreshStores();
+    toast('اتعدّل');
+    await back();
+  });
 }
 
 function openManual() {
@@ -521,28 +669,48 @@ function openManual() {
 }
 
 /* ================= قائمة المنتجات ================= */
+let catFilter = ''; // '' = الكل، '__none__' = بدون تصنيف
 async function renderList() {
   const [prods, purchases] = await Promise.all([allProducts(), allPurchases()]);
   const byCode = new Map();
   purchases.forEach((p) => { (byCode.get(p.code) || byCode.set(p.code, []).get(p.code)).push(p); });
   const codes = new Set([...prods.map((p) => p.code), ...byCode.keys()]);
   const nameOf = new Map(prods.map((p) => [p.code, p.name]));
+  const catOf = new Map(prods.map((p) => [p.code, p.category || '']));
   const q = $('#search').value.trim().toLowerCase();
 
-  const rows = [...codes].map((code) => {
+  const all = [...codes].map((code) => {
     const hist = (byCode.get(code) || []).sort(sortDesc);
-    return { code, name: nameOf.get(code) || '', last: hist[0] };
-  }).filter((r) => !q || r.name.toLowerCase().includes(q) || r.code.toLowerCase().includes(q))
+    return { code, name: nameOf.get(code) || '', cat: catOf.get(code) || '', last: hist[0] };
+  });
+
+  // شريط التصنيفات
+  const counts = new Map(); let none = 0;
+  all.forEach((r) => { if (r.cat) counts.set(r.cat, (counts.get(r.cat) || 0) + 1); else none++; });
+  if (catFilter === '__none__' ? !none : (catFilter && !counts.has(catFilter))) catFilter = '';
+  const chips = $('#chips');
+  if (counts.size) {
+    const items = [['', 'الكل', all.length]]
+      .concat([...counts.entries()].sort((x, y) => y[1] - x[1]).map(([c, n]) => [c, c, n]));
+    if (none) items.push(['__none__', 'بدون تصنيف', none]);
+    chips.innerHTML = items.map(([v, label, n]) =>
+      `<button class="chip${catFilter === v ? ' on' : ''}" data-cat="${esc(v)}">${esc(label)} <small>${n}</small></button>`).join('');
+    chips.style.display = '';
+  } else { chips.innerHTML = ''; chips.style.display = 'none'; catFilter = ''; }
+
+  const rows = all
+    .filter((r) => !catFilter || (catFilter === '__none__' ? !r.cat : r.cat === catFilter))
+    .filter((r) => !q || r.name.toLowerCase().includes(q) || r.code.toLowerCase().includes(q) || r.cat.toLowerCase().includes(q))
     .sort((a, b) => ((b.last && b.last.date) || '').localeCompare((a.last && a.last.date) || ''));
 
   const box = $('#list');
   if (!rows.length) {
-    box.innerHTML = `<div class="empty">${q ? 'مفيش نتيجة.' : 'لسه مفيش منتجات.<br>اعمل مسح لأول QR وسجّل سعره.'}</div>`;
+    box.innerHTML = `<div class="empty">${q || catFilter ? 'مفيش نتيجة.' : 'لسه مفيش منتجات.<br>اعمل مسح لأول باركود وسجّل سعره.'}</div>`;
     return;
   }
   box.innerHTML = rows.map((r) => `
     <button class="item" data-code="${esc(r.code)}">
-      <div class="t"><div class="n">${esc(r.name || 'منتج بدون اسم')}</div><div class="c">${esc(r.code)}</div></div>
+      <div class="t"><div class="n">${esc(r.name || 'منتج بدون اسم')}</div>${r.cat ? `<div class="ct">${esc(r.cat)}</div>` : ''}<div class="c">${esc(r.code)}</div></div>
       <div class="p">${r.last ? `<b>${fmt(r.last.price)}</b><span>${esc(ago(r.last.date))}${unitPrice(r.last) !== null ? ' · الكيلو ' + fmt(unitPrice(r.last)) : ''}</span>` : '<span>بدون سعر</span>'}</div>
     </button>`).join('');
 }
@@ -582,11 +750,12 @@ async function exportJSON() {
 async function exportCSV() {
   const [products, purchases] = await Promise.all([allProducts(), allPurchases()]);
   const names = new Map(products.map((p) => [p.code, p.name]));
+  const cats = new Map(products.map((p) => [p.code, p.category || '']));
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const lines = ['code,name,price,date,weight,unit,price_per_kg'].concat(
+  const lines = ['code,name,price,date,weight,unit,price_per_kg,store,category'].concat(
     purchases.sort(sortDesc).map((p) => {
       const u = unitPrice(p);
-      return [q(p.code), q(names.get(p.code) || ''), p.price, p.date, p.weight || '', p.weight ? (p.wunit || 'kg') : '', u === null ? '' : +u.toFixed(2)].join(',');
+      return [q(p.code), q(names.get(p.code) || ''), p.price, p.date, p.weight || '', p.weight ? (p.wunit || 'kg') : '', u === null ? '' : +u.toFixed(2), q(p.store || ''), q(cats.get(p.code) || '')].join(',');
     })
   );
   await saveFile(`asaary-${today()}.csv`, 'text/csv', '﻿' + lines.join('\n'));
@@ -596,19 +765,20 @@ async function importJSON(file) {
   try { data = JSON.parse(await file.text()); } catch (_) { toast('الملف مش صالح'); return; }
   if (!data || !Array.isArray(data.products) || !Array.isArray(data.purchases)) { toast('ده مش ملف نسخة احتياطية من التطبيق'); return; }
   const have = await allPurchases();
-  const seen = new Set(have.map((p) => `${p.code}|${p.date}|${p.price}|${p.weight || 0}`));
+  const seen = new Set(have.map((p) => `${p.code}|${p.date}|${p.price}|${p.weight || 0}|${p.store || ''}`));
   const t = db.transaction(['products', 'purchases'], 'readwrite');
   const ps = t.objectStore('products'), pu = t.objectStore('purchases');
   let addedP = 0;
-  data.products.forEach((p) => { if (p && p.code) ps.put({ code: String(p.code), name: p.name || '', created: p.created || Date.now() }); });
+  data.products.forEach((p) => { if (p && p.code) ps.put({ code: String(p.code), name: p.name || '', category: p.category || '', created: p.created || Date.now() }); });
   data.purchases.forEach((p) => {
     if (!p || !p.code || !(Number(p.price) > 0) || !p.date) return;
     const w = Number(p.weight) > 0 ? Number(p.weight) : 0;
-    const key = `${p.code}|${p.date}|${Number(p.price)}|${w}`;
+    const key = `${p.code}|${p.date}|${Number(p.price)}|${w}|${p.store || ''}`;
     if (seen.has(key)) return;
     seen.add(key);
     const rec = { code: String(p.code), price: Number(p.price), date: String(p.date), ts: p.ts || Date.now() };
     if (w) { rec.weight = w; rec.wunit = p.wunit === 'g' ? 'g' : 'kg'; }
+    if (p.store) rec.store = String(p.store);
     pu.add(rec);
     addedP++;
   });
@@ -638,6 +808,7 @@ async function init() {
   $('#backdrop').addEventListener('click', closeSheet);
   $('#search').addEventListener('input', renderList);
   $('#list').addEventListener('click', (e) => { const b = e.target.closest('.item'); if (b) openProduct(b.dataset.code); });
+  $('#chips').addEventListener('click', (e) => { const b = e.target.closest('.chip'); if (b) { catFilter = b.dataset.cat; renderList(); } });
   $('#btn-export-json').addEventListener('click', exportJSON);
   $('#btn-export-csv').addEventListener('click', exportCSV);
   $('#btn-import').addEventListener('click', () => $('#file-import').click());
