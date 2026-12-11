@@ -293,7 +293,7 @@ function setScanUI(state, err) {
   else if (state === 'running') msg.textContent = '';
   else if (state === 'error') {
     const n = err && err.name;
-    msg.textContent = n === 'NotAllowedError' ? 'الكاميرا مرفوضة. افتح إعدادات الآيفون ← التطبيق وسمح بالكاميرا.'
+    msg.textContent = n === 'NotAllowedError' ? 'الكاميرا مرفوضة. افتح إعدادات الآيفون ← Safari ← الكاميرا واختار "اسأل" أو "سماح"، وبعدها اقفل التطبيق خالص وافتحه تاني.'
       : n === 'NotFoundError' ? 'مفيش كاميرا متاحة.'
       : !window.isSecureContext ? 'الكاميرا بتشتغل بس لو التطبيق مفتوح من رابط HTTPS.'
       : 'مقدرتش أشغّل الكاميرا. جرّب تاني.';
