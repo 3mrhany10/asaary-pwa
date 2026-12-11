@@ -123,6 +123,8 @@ form.buy select{padding:12px;border-radius:12px;border:1px solid var(--line);bac
 .chip small{opacity:.7;font-weight:500}
 .chip.on{background:var(--brand);color:var(--brand-ink);border-color:var(--brand)}
 .item .ct{font-size:12px;color:var(--brand);font-weight:600}
+.switch{display:flex;align-items:center;gap:10px;font-weight:600}
+.switch input{width:22px;height:22px;accent-color:var(--brand)}
 .places{list-style:none;margin:0 0 10px;padding:0}
 .places:empty::before{content:'لسه مفيش أماكن. ضيف أول مكان من تحت.';display:block;color:var(--muted);font-size:14px;padding:4px 0 10px}
 .places li{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
@@ -192,6 +194,11 @@ form.buy input[type=date]::-webkit-date-and-time-value{text-align:center;margin:
           <div class="kv"><span>عدد عمليات الشراء</span><b id="st-purchases">0</b></div>
           <div class="kv"><span>آخر نسخة احتياطية</span><b id="st-backup">لسه</b></div>
           <div class="kv"><span>حماية التخزين</span><b id="st-persist">—</b></div>
+        </div>
+        <h3>باركود الميزان</h3>
+        <div class="card">
+          <label class="switch"><input type="checkbox" id="scale-toggle"> <span>اقرا الوزن من باركود الميزان</span></label>
+          <p class="hint" style="margin:8px 0 0">الباركود اللي بيطبعه ميزان المحل للخضار والجبن واللحمة (13 رقم بيبدأ بـ 2) بيحمل الوزن جواه. لما الخيار ده شغّال، المنتج بيتجمّع تحت اسم واحد مهما اختلف الوزن، والوزن بيتكتب لوحده. لو المحل بيكتب <b>السعر</b> مكان الوزن، اقفله.</p>
         </div>
         <h3>الأماكن اللي بشتري منها</h3>
         <div class="card">
@@ -270,6 +277,18 @@ function ago(s) {
   if (days < 365) return `من ${Math.round(days / 30)} شهر`;
   return `من ${(days / 365).toFixed(1).replace(/\.0$/, '')} سنة`;
 }
+// ---- باركود الميزان: EAN-13 بيبدأ بـ 2 = 7 أرقام للصنف + 5 أرقام وزن بالجرام + رقم فحص ----
+const ean13Ok = (c) => /^\d{13}$/.test(c) &&
+  ((10 - c.slice(0, 12).split('').reduce((a, d, i) => a + (+d) * (i % 2 ? 3 : 1), 0) % 10) % 10) === +c[12];
+const scaleOn = () => { try { return localStorage.getItem('scaleBarcodes') !== '0'; } catch (_) { return true; } };
+function scaleInfo(raw) { // { code: '2304560-W', grams } أو null لو مش باركود ميزان سليم
+  const c = String(raw || '').trim();
+  if (!/^2\d{12}$/.test(c) || !ean13Ok(c)) return null;
+  return { code: c.slice(0, 7) + '-W', grams: parseInt(c.slice(7, 12), 10) };
+}
+const resolveScan = (raw) => { const n = scaleOn() ? scaleInfo(raw) : null; return n ? { code: n.code, grams: n.grams } : { code: String(raw).trim(), grams: 0 }; };
+const showCode = (c) => (/^\d{7}-W$/.test(c) ? c.slice(0, 7) + ' · ⚖ ميزان' : c);
+let scaleHint = null; // الوزن اللي اتقرا من باركود الميزان للمنتج المفتوح
 const sortDesc = (a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.ts || 0) - (a.ts || 0));
 
 let toastT;
@@ -281,9 +300,33 @@ function toast(msg, ms = 3200) {
 /* ================= قاعدة البيانات (IndexedDB) ================= */
 let db;
 const reqP = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+// ترحيل: المنتجات اللي اتسجّلت بباركود ميزان كامل بتتجمّع تحت كود واحد، والوزن بيتكمّل من الباركود لو ناقص
+function mergeScaleCodes(tx) {
+  const pr = tx.objectStore('products'), pu = tx.objectStore('purchases');
+  pr.getAll().onsuccess = (ev) => {
+    const groups = new Map();
+    ev.target.result.forEach((p) => {
+      const n = scaleInfo(p.code); if (!n) return;
+      pr.delete(p.code);
+      (groups.get(n.code) || groups.set(n.code, []).get(n.code)).push(p);
+    });
+    groups.forEach((list, code) => {
+      const pick = (k) => (list.find((x) => x[k]) || {})[k] || '';
+      pr.put({ code, name: pick('name'), category: pick('category'), created: Math.min(...list.map((x) => x.created || Date.now())) });
+    });
+  };
+  pu.getAll().onsuccess = (ev) => {
+    ev.target.result.forEach((x) => {
+      const n = scaleInfo(x.code); if (!n) return;
+      x.code = n.code;
+      if (!(x.weight > 0) && n.grams > 0) { x.weight = n.grams / 1000; x.wunit = 'kg'; }
+      pu.put(x);
+    });
+  };
+}
 function openDB() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open('asaary', 2);
+    const r = indexedDB.open('asaary', 3);
     r.onupgradeneeded = (e) => {
       const d = r.result, tx = r.transaction;
       if (!d.objectStoreNames.contains('products')) d.createObjectStore('products', { keyPath: 'code' });
@@ -296,6 +339,7 @@ function openDB() {
           };
         }
       }
+      if (e.oldVersion >= 1 && e.oldVersion < 3) mergeScaleCodes(tx);
     };
     r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); res(r.result); };
     r.onerror = () => rej(r.error);
@@ -394,20 +438,21 @@ function stopScan() {
   scanning = false; setScanUI('idle');
 }
 function onCode(text) {
-  const code = String(text || '').trim();
-  if (!code || sheetOpen) return;
+  const raw = String(text || '').trim();
+  if (!raw || sheetOpen) return;
+  const sc = resolveScan(raw), code = sc.code;
   const now = Date.now();
   // نفس الكود مايتفتحش تاني على طول (لسه الكاميرا على المنتج بعد ما قفلت الشاشة)
   if (code === lastCode && now - lastAt < 4000) return;
   lastCode = code; lastAt = now;
   if (navigator.vibrate) navigator.vibrate(60);
-  openProduct(code);
+  openProduct(code, sc.grams);
 }
 
 /* ================= الشاشة السفلية (تفاصيل المنتج) ================= */
 function showSheet() { sheetOpen = true; $('#backdrop').classList.add('on'); $('#sheet').classList.add('on'); }
 function closeSheet() {
-  sheetOpen = false; lastAt = Date.now();
+  sheetOpen = false; lastAt = Date.now(); scaleHint = null;
   $('#backdrop').classList.remove('on'); $('#sheet').classList.remove('on');
   if (document.activeElement) document.activeElement.blur();
   if (curView === 'scan') setTimeout(startScan, 250);
@@ -434,8 +479,9 @@ function changeText(prev, cur) {
   return `${base} — ${byKg ? 'سعر الكيلو ' : ''}${diff > 0 ? 'زاد' : 'نقص'} ${fmt(Math.abs(diff))} (${pct}%) عن آخر مرة`;
 }
 
-async function openProduct(code) {
+async function openProduct(code, grams = 0) {
   if (sheetOpen) return;
+  scaleHint = grams > 0 ? { grams } : null;
   stopScan();
   sheetOpen = true;
   const [prod, listRaw] = await Promise.all([getProduct(code), purchasesOf(code)]);
@@ -517,14 +563,20 @@ function bindStoreSelect() {
   });
 }
 
-function weightStoreFields(unit, storeVal, weightVal) {
+function weightStoreFields(unit, storeVal, weightVal, useScale) {
+  let u = unit, wv = weightVal, hint = 'لو اشتريته بالوزن اكتب الوزن، وأنا أحسبلك سعر الكيلو.';
+  if (useScale && scaleHint) { // الوزن جاي من باركود الميزان
+    const g = scaleHint.grams;
+    u = g < 1000 ? 'g' : 'kg'; wv = g < 1000 ? String(g) : String(g / 1000);
+    hint = `⚖️ الوزن اتقرا من باركود الميزان (${g} جم). راجعه قبل ما تحفظ.`;
+  }
   return `
-      <input id="f-weight" type="text" inputmode="decimal" placeholder="الوزن (لو بالوزن)" autocomplete="off" value="${weightVal ? esc(weightVal) : ''}">
+      <input id="f-weight" type="text" inputmode="decimal" placeholder="الوزن (لو بالوزن)" autocomplete="off" value="${wv ? esc(wv) : ''}">
       <select id="f-wunit" aria-label="وحدة الوزن">
-        <option value="kg"${unit === 'kg' ? ' selected' : ''}>كجم</option>
-        <option value="g"${unit === 'g' ? ' selected' : ''}>جم</option>
+        <option value="kg"${u === 'kg' ? ' selected' : ''}>كجم</option>
+        <option value="g"${u === 'g' ? ' selected' : ''}>جم</option>
       </select>
-      <p class="hint wide-hint">لو اشتريته بالوزن اكتب الوزن، وأنا أحسبلك سعر الكيلو.</p>
+      <p class="hint wide-hint">${hint}</p>
       ${storeSelect(storeVal)}
       ${catsDatalist()}`;
 }
@@ -598,14 +650,14 @@ function renderSheet(code, prod, hist) {
     <div class="grab"></div>
     <div class="tag-new">منتج جديد</div>
     <h1 style="font-size:20px;margin:6px 0 2px">ضيف بيانات المنتج</h1>
-    <div class="code">${esc(code)}</div>
+    <div class="code">${esc(showCode(code))}</div>
     <p class="hint">الباركود ده لسه ماتسجّلش. اكتب اسم المنتج وسعره وتاريخ الشراء.</p>
     <form class="buy" id="buy">
       <input class="wide" id="p-name" placeholder="اسم المنتج" value="${esc(prod ? prod.name : '')}" autocomplete="off" required>
       <input class="wide" id="p-cat" list="cats" placeholder="التصنيف (اختياري) مثلاً ألبان" value="${esc(prod ? prod.category || '' : '')}" autocomplete="off">
       <input id="f-price" type="text" inputmode="decimal" placeholder="السعر اللي دفعته" autocomplete="off" required>
       <input id="f-date" type="date" value="${today()}">
-      ${weightStoreFields(defUnit, defStore, '')}
+      ${weightStoreFields(defUnit, defStore, '', true)}
       <button class="btn" type="submit">حفظ المنتج</button>
     </form>
     <div class="sheet-actions">
@@ -614,12 +666,12 @@ function renderSheet(code, prod, hist) {
     <div class="grab"></div>
     <input class="name" id="p-name" placeholder="اسم المنتج (اختياري)" value="${esc(prod ? prod.name : '')}" autocomplete="off">
     <input class="cat" id="p-cat" list="cats" placeholder="التصنيف (اختياري) مثلاً ألبان" value="${esc(prod ? prod.category || '' : '')}" autocomplete="off">
-    <div class="code">${esc(code)}</div>
+    <div class="code">${esc(showCode(code))}</div>
     ${lastBlock}${stats}
     <form class="buy" id="buy">
       <input id="f-price" type="text" inputmode="decimal" placeholder="السعر اللي دفعته" autocomplete="off" required>
       <input id="f-date" type="date" value="${today()}">
-      ${weightStoreFields(defUnit, defStore, '')}
+      ${weightStoreFields(defUnit, defStore, '', true)}
       <button class="btn" type="submit">سجّل شراء</button>
     </form>
     ${chartHtml}${cmpHtml}
@@ -682,7 +734,7 @@ function renderEdit(code, rec) {
   $('#sheet-in').innerHTML = `
     <div class="grab"></div>
     <h1 style="font-size:20px;margin:4px 0 2px">تعديل عملية شراء</h1>
-    <div class="code">${esc(code)}</div>
+    <div class="code">${esc(showCode(code))}</div>
     <form class="buy" id="edit">
       <input id="f-price" type="text" inputmode="decimal" placeholder="السعر اللي دفعته" value="${esc(rec.price)}" autocomplete="off" required>
       <input id="f-date" type="date" value="${esc(rec.date)}">
@@ -728,7 +780,7 @@ function openManual() {
   $('#man').addEventListener('submit', (e) => {
     e.preventDefault();
     const c = $('#man-code').value.trim(); if (!c) return;
-    sheetOpen = false; openProduct(c);
+    sheetOpen = false; const r = resolveScan(c); openProduct(r.code, r.grams);
   });
   setTimeout(() => $('#man-code') && $('#man-code').focus(), 300);
 }
@@ -775,7 +827,7 @@ async function renderList() {
   }
   box.innerHTML = rows.map((r) => `
     <button class="item" data-code="${esc(r.code)}">
-      <div class="t"><div class="n">${esc(r.name || 'منتج بدون اسم')}</div>${r.cat ? `<div class="ct">${esc(r.cat)}</div>` : ''}<div class="c">${esc(r.code)}</div></div>
+      <div class="t"><div class="n">${esc(r.name || 'منتج بدون اسم')}</div>${r.cat ? `<div class="ct">${esc(r.cat)}</div>` : ''}<div class="c">${esc(showCode(r.code))}</div></div>
       <div class="p">${r.last ? `<b>${fmt(r.last.price)}</b><span>${esc(ago(r.last.date))}${unitPrice(r.last) !== null ? ' · الكيلو ' + fmt(unitPrice(r.last)) : ''}</span>` : '<span>بدون سعر</span>'}</div>
     </button>`).join('');
 }
@@ -784,6 +836,7 @@ async function renderList() {
 async function renderSettings() {
   const [prods, purchases] = await Promise.all([allProducts(), allPurchases()]);
   await refreshStores();
+  $('#scale-toggle').checked = scaleOn();
   const cnt = new Map(); purchases.forEach((x) => { if (x.store) cnt.set(x.store, (cnt.get(x.store) || 0) + 1); });
   $('#places').innerHTML = storesCache.map((n) => `<li><span class="pn">${esc(n)} <small>${cnt.get(n) || 0} عملية</small></span>
     <button class="x" data-ren="${esc(n)}" aria-label="تعديل الاسم">✎</button><button class="x" data-rm="${esc(n)}" aria-label="حذف">✕</button></li>`).join('');
@@ -840,14 +893,24 @@ async function importJSON(file) {
   const ps = t.objectStore('products'), pu = t.objectStore('purchases'), st = t.objectStore('stores');
   if (Array.isArray(data.stores)) data.stores.forEach((n) => { if (n) st.put({ name: String(n) }); });
   let addedP = 0;
-  data.products.forEach((p) => { if (p && p.code) ps.put({ code: String(p.code), name: p.name || '', category: p.category || '', created: p.created || Date.now() }); });
+  const mergedProds = new Map();
+  data.products.forEach((p) => {
+    if (!p || !p.code) return;
+    const sc = scaleInfo(String(p.code)), code = sc ? sc.code : String(p.code), cur = mergedProds.get(code);
+    const rec = { code, name: p.name || '', category: p.category || '', created: p.created || Date.now() };
+    if (cur) { rec.name = cur.name || rec.name; rec.category = cur.category || rec.category; rec.created = Math.min(cur.created, rec.created); }
+    mergedProds.set(code, rec);
+  });
+  mergedProds.forEach((rec) => ps.put(rec));
   data.purchases.forEach((p) => {
     if (!p || !p.code || !(Number(p.price) > 0) || !p.date) return;
-    const w = Number(p.weight) > 0 ? Number(p.weight) : 0;
-    const key = `${p.code}|${p.date}|${Number(p.price)}|${w}|${p.store || ''}`;
+    const sc = scaleInfo(String(p.code)), code = sc ? sc.code : String(p.code);
+    let w = Number(p.weight) > 0 ? Number(p.weight) : 0;
+    if (!w && sc && sc.grams > 0) w = sc.grams / 1000;
+    const key = `${code}|${p.date}|${Number(p.price)}|${w}|${p.store || ''}`;
     if (seen.has(key)) return;
     seen.add(key);
-    const rec = { code: String(p.code), price: Number(p.price), date: String(p.date), ts: p.ts || Date.now() };
+    const rec = { code, price: Number(p.price), date: String(p.date), ts: p.ts || Date.now() };
     if (w) { rec.weight = w; rec.wunit = p.wunit === 'g' ? 'g' : 'kg'; }
     if (p.store) { rec.store = String(p.store); st.put({ name: rec.store }); }
     pu.add(rec);
@@ -884,6 +947,10 @@ async function init() {
     e.preventDefault();
     const inp = $('#place-name'), n = inp.value.trim(); if (!n) return;
     await putStoreRow(n); inp.value = ''; await renderSettings();
+  });
+  $('#scale-toggle').addEventListener('change', (e) => {
+    try { localStorage.setItem('scaleBarcodes', e.target.checked ? '1' : '0'); } catch (_) {}
+    toast(e.target.checked ? 'هيقرا الوزن من باركود الميزان' : 'اتقفل، الباركود هيتعامل كباركود عادي');
   });
   $('#places').addEventListener('click', async (e) => {
     const rm = e.target.closest('[data-rm]'), rn = e.target.closest('[data-ren]');
