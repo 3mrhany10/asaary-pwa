@@ -124,6 +124,7 @@ form.buy select{padding:12px;border-radius:12px;border:1px solid var(--line);bac
 .chip.on{background:var(--brand);color:var(--brand-ink);border-color:var(--brand)}
 .item .ct{font-size:12px;color:var(--brand);font-weight:600}
 .switch{display:flex;align-items:center;gap:10px;font-weight:600}
+.save-details{width:100%;margin:2px 0 10px}
 .switch input{width:22px;height:22px;accent-color:var(--brand)}
 .places{list-style:none;margin:0 0 10px;padding:0}
 .places:empty::before{content:'لسه مفيش أماكن. ضيف أول مكان من تحت.';display:block;color:var(--muted);font-size:14px;padding:4px 0 10px}
@@ -289,6 +290,7 @@ function scaleInfo(raw) { // { code: '2304560-W', grams } أو null لو مش ب
 const resolveScan = (raw) => { const n = scaleOn() ? scaleInfo(raw) : null; return n ? { code: n.code, grams: n.grams } : { code: String(raw).trim(), grams: 0 }; };
 const showCode = (c) => (/^\d{7}-W$/.test(c) ? c.slice(0, 7) + ' · ⚖ ميزان' : c);
 let scaleHint = null; // الوزن اللي اتقرا من باركود الميزان للمنتج المفتوح
+let detailsDirty = false; // اسم/تصنيف المنتج اتعدّلوا ولسه ماتحفظوش
 const sortDesc = (a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.ts || 0) - (a.ts || 0));
 
 let toastT;
@@ -451,8 +453,12 @@ function onCode(text) {
 
 /* ================= الشاشة السفلية (تفاصيل المنتج) ================= */
 function showSheet() { sheetOpen = true; $('#backdrop').classList.add('on'); $('#sheet').classList.add('on'); }
+function tryClose() {
+  if (detailsDirty && !confirm('فيه تعديلات ما اتحفظتش. تقفل من غير حفظ؟')) return;
+  closeSheet();
+}
 function closeSheet() {
-  sheetOpen = false; lastAt = Date.now(); scaleHint = null;
+  sheetOpen = false; lastAt = Date.now(); scaleHint = null; detailsDirty = false;
   $('#backdrop').classList.remove('on'); $('#sheet').classList.remove('on');
   if (document.activeElement) document.activeElement.blur();
   if (curView === 'scan') setTimeout(startScan, 250);
@@ -592,6 +598,7 @@ function readForm() {
 }
 
 function renderSheet(code, prod, hist) {
+  detailsDirty = false;
   const last = hist[0];
   const isNew = hist.length === 0; // أول مرة يتعمله سكان (أو ملوش أي سعر متسجّل)
   const byKg = last ? unitPrice(last) !== null : false;
@@ -666,6 +673,7 @@ function renderSheet(code, prod, hist) {
     <div class="grab"></div>
     <input class="name" id="p-name" placeholder="اسم المنتج (اختياري)" value="${esc(prod ? prod.name : '')}" autocomplete="off">
     <input class="cat" id="p-cat" list="cats" placeholder="التصنيف (اختياري) مثلاً ألبان" value="${esc(prod ? prod.category || '' : '')}" autocomplete="off">
+    <button class="btn save-details" id="save-details" type="button" style="display:none">حفظ التعديلات</button>
     <div class="code">${esc(showCode(code))}</div>
     ${lastBlock}${stats}
     <form class="buy" id="buy">
@@ -684,10 +692,19 @@ function renderSheet(code, prod, hist) {
   const nameEl = $('#p-name'), catEl = $('#p-cat');
   bindStoreSelect();
   if (!isNew) {
-    nameEl.addEventListener('change', async () => { await ensureProduct(code, nameEl.value.trim()); });
-    catEl.addEventListener('change', async () => {
-      await ensureProduct(code, undefined, catEl.value.trim());
+    // التعديل مابيتحفظش لوحده: بيظهر زرار "حفظ التعديلات" أول ما تغيّر الاسم أو التصنيف
+    const saveBtn = $('#save-details');
+    const orig = { name: nameEl.value.trim(), cat: catEl.value.trim() };
+    const sync = () => {
+      detailsDirty = nameEl.value.trim() !== orig.name || catEl.value.trim() !== orig.cat;
+      saveBtn.style.display = detailsDirty ? '' : 'none';
+    };
+    ['input', 'change'].forEach((ev) => { nameEl.addEventListener(ev, sync); catEl.addEventListener(ev, sync); });
+    saveBtn.addEventListener('click', async () => {
+      await ensureProduct(code, nameEl.value.trim(), catEl.value.trim());
       await refreshStores();
+      orig.name = nameEl.value.trim(); orig.cat = catEl.value.trim(); sync();
+      toast('اتحفظ');
       if (curView === 'list') renderList();
     });
   } else setTimeout(() => { if (sheetOpen && nameEl.isConnected && !nameEl.value) nameEl.focus(); }, 400);
@@ -710,17 +727,19 @@ function renderSheet(code, prod, hist) {
     closeSheet(); toast(msg, 5500);
   });
 
-  $('#s-close').addEventListener('click', closeSheet);
+  $('#s-close').addEventListener('click', tryClose);
   const del = $('#s-del');
   if (del) del.addEventListener('click', async () => {
     if (!confirm('تمسح المنتج ده وكل أسعاره؟')) return;
     await deleteProduct(code); closeSheet(); toast('اتمسح');
   });
   $('#sheet-in').querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
+    if (detailsDirty) { toast('احفظ تعديلات المنتج الأول'); return; }
     const rec = hist.find((h) => h.id === Number(b.dataset.edit));
     if (rec) renderEdit(code, rec);
   }));
   $('#sheet-in').querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+    if (detailsDirty) { toast('احفظ تعديلات المنتج الأول'); return; }
     if (!confirm('تمسح السعر ده؟')) return;
     await delPurchase(Number(b.dataset.del));
     await refreshStores();
@@ -939,7 +958,7 @@ async function init() {
   document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => { if (!sheetOpen) showView(b.dataset.view); }));
   $('#btn-start').addEventListener('click', startScan);
   $('#btn-manual').addEventListener('click', openManual);
-  $('#backdrop').addEventListener('click', closeSheet);
+  $('#backdrop').addEventListener('click', tryClose);
   $('#search').addEventListener('input', renderList);
   $('#list').addEventListener('click', (e) => { const b = e.target.closest('.item'); if (b) openProduct(b.dataset.code); });
   $('#chips').addEventListener('click', (e) => { const b = e.target.closest('.chip'); if (b) { catFilter = b.dataset.cat; renderList(); } });
