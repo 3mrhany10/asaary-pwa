@@ -120,6 +120,14 @@ form.buy select{padding:12px;border-radius:12px;border:1px solid var(--line);bac
 .chip small{opacity:.7;font-weight:500}
 .chip.on{background:var(--brand);color:var(--brand-ink);border-color:var(--brand)}
 .item .ct{font-size:12px;color:var(--brand);font-weight:600}
+.places{list-style:none;margin:0 0 10px;padding:0}
+.places:empty::before{content:'لسه مفيش أماكن. ضيف أول مكان من تحت.';display:block;color:var(--muted);font-size:14px;padding:4px 0 10px}
+.places li{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+.places .pn{flex:1;font-weight:600}.places small{color:var(--muted);font-weight:400;font-size:12px}
+.place-add{display:flex;gap:8px}
+.place-add input{flex:1;min-width:0;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--card)}
+.place-add .btn{padding:12px 18px}
+form.buy select.wide{grid-column:1/-1}
 .chart-card{margin-top:12px}.chart-card h3{margin:0 0 6px}
 .chart{width:100%;height:auto;display:block}
 .chart .grid{stroke:var(--line);stroke-width:1}
@@ -178,6 +186,14 @@ form.buy select{padding:12px;border-radius:12px;border:1px solid var(--line);bac
           <div class="kv"><span>عدد عمليات الشراء</span><b id="st-purchases">0</b></div>
           <div class="kv"><span>آخر نسخة احتياطية</span><b id="st-backup">لسه</b></div>
           <div class="kv"><span>حماية التخزين</span><b id="st-persist">—</b></div>
+        </div>
+        <h3>الأماكن اللي بشتري منها</h3>
+        <div class="card">
+          <ul class="places" id="places"></ul>
+          <form id="place-form" class="place-add">
+            <input id="place-name" placeholder="اسم مكان جديد (كارفور مثلاً)" autocomplete="off">
+            <button class="btn" type="submit">إضافة</button>
+          </form>
         </div>
         <h3>نسخة احتياطية</h3>
         <div class="card">
@@ -261,13 +277,21 @@ let db;
 const reqP = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 function openDB() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open('asaary', 1);
-    r.onupgradeneeded = () => {
-      const d = r.result;
-      d.createObjectStore('products', { keyPath: 'code' });
-      d.createObjectStore('purchases', { keyPath: 'id', autoIncrement: true }).createIndex('code', 'code');
+    const r = indexedDB.open('asaary', 2);
+    r.onupgradeneeded = (e) => {
+      const d = r.result, tx = r.transaction;
+      if (!d.objectStoreNames.contains('products')) d.createObjectStore('products', { keyPath: 'code' });
+      if (!d.objectStoreNames.contains('purchases')) d.createObjectStore('purchases', { keyPath: 'id', autoIncrement: true }).createIndex('code', 'code');
+      if (!d.objectStoreNames.contains('stores')) {
+        const st = d.createObjectStore('stores', { keyPath: 'name' });
+        if (e.oldVersion >= 1) { // نقل الأماكن اللي كانت مكتوبة بإيدك قبل كده للقايمة
+          tx.objectStore('purchases').getAll().onsuccess = (ev) => {
+            new Set(ev.target.result.map((x) => x.store).filter(Boolean)).forEach((n) => st.put({ name: n }));
+          };
+        }
+      }
     };
-    r.onsuccess = () => res(r.result);
+    r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); res(r.result); };
     r.onerror = () => rej(r.error);
   });
 }
@@ -280,6 +304,16 @@ const purchasesOf = (code) => reqP(store('purchases').index('code').getAll(code)
 const addPurchase = (p) => reqP(store('purchases', 'readwrite').add(p));
 const delPurchase = (id) => reqP(store('purchases', 'readwrite').delete(id));
 const putPurchase = (p) => reqP(store('purchases', 'readwrite').put(p));
+const allStoreRows = () => reqP(store('stores').getAll());
+const putStoreRow = (name) => reqP(store('stores', 'readwrite').put({ name }));
+const removeStore = (name) => reqP(store('stores', 'readwrite').delete(name));
+async function renameStore(oldName, newName) {
+  const t = db.transaction(['stores', 'purchases'], 'readwrite');
+  t.objectStore('stores').delete(oldName); t.objectStore('stores').put({ name: newName });
+  const pu = t.objectStore('purchases'), req = pu.getAll();
+  req.onsuccess = () => req.result.forEach((x) => { if (x.store === oldName) { x.store = newName; pu.put(x); } });
+  await txDone(t);
+}
 function txDone(t) { return new Promise((res, rej) => { t.oncomplete = res; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); }
 
 async function ensureProduct(code, name, category) {
@@ -299,8 +333,8 @@ async function deleteProduct(code) {
   await txDone(t);
 }
 async function wipeAll() {
-  const t = db.transaction(['products', 'purchases'], 'readwrite');
-  t.objectStore('products').clear(); t.objectStore('purchases').clear();
+  const t = db.transaction(['products', 'purchases', 'stores'], 'readwrite');
+  t.objectStore('products').clear(); t.objectStore('purchases').clear(); t.objectStore('stores').clear();
   await txDone(t);
 }
 
@@ -409,10 +443,10 @@ let storesCache = [];
 let catsCache = [];
 const DEFAULT_CATS = ['ألبان', 'خضار', 'فاكهة', 'لحوم ودواجن', 'مخبوزات', 'مشروبات', 'معلبات', 'منظفات', 'أخرى'];
 async function refreshStores() {
-  const [all, prods] = await Promise.all([allPurchases(), allProducts()]);
+  const [all, prods, rows] = await Promise.all([allPurchases(), allProducts(), allStoreRows()]);
   const n = new Map();
   all.forEach((p) => { if (p.store) n.set(p.store, (n.get(p.store) || 0) + 1); });
-  storesCache = [...n.entries()].sort((x, y) => y[1] - x[1]).map((e) => e[0]);
+  storesCache = rows.map((r) => r.name).sort((x, y) => (n.get(y) || 0) - (n.get(x) || 0) || x.localeCompare(y, 'ar'));
   const c = new Map();
   prods.forEach((p) => { if (p.category) c.set(p.category, (c.get(p.category) || 0) + 1); });
   catsCache = [...c.entries()].sort((x, y) => y[1] - x[1]).map((e) => e[0]).concat(DEFAULT_CATS.filter((d) => !c.has(d)));
@@ -420,7 +454,8 @@ async function refreshStores() {
 const catsDatalist = () => `<datalist id="cats">${catsCache.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`;
 function storeDefault(last) {
   let v = ''; try { v = localStorage.getItem('lastStore') || ''; } catch (_) {}
-  return v || (last && last.store) || '';
+  v = v || (last && last.store) || '';
+  return storesCache.includes(v) ? v : '';
 }
 
 // ---- رسم بياني بسيط (SVG) لتطور السعر ----
@@ -453,6 +488,29 @@ function chartSvg(pts) {
   </svg>`;
 }
 
+function storeSelect(selected) {
+  const list = storesCache.slice();
+  if (selected && !list.includes(selected)) list.push(selected); // مكان اتمسح من القايمة بس لسه على عملية قديمة
+  return `<select class="wide" id="f-store" aria-label="المكان">
+        <option value="">المكان (اختياري)</option>
+        ${list.map((x) => `<option value="${esc(x)}"${x === selected ? ' selected' : ''}>${esc(x)}</option>`).join('')}
+        <option value="__new__">＋ مكان جديد…</option>
+      </select>`;
+}
+function bindStoreSelect() {
+  const sel = $('#f-store'); if (!sel) return;
+  let prev = sel.value;
+  sel.addEventListener('change', async () => {
+    if (sel.value !== '__new__') { prev = sel.value; return; }
+    const name = (prompt('اسم المكان الجديد (مثلاً كارفور)') || '').trim();
+    if (!name) { sel.value = prev; return; }
+    await putStoreRow(name);
+    await refreshStores();
+    if (![...sel.options].some((o) => o.value === name)) sel.insertBefore(new Option(name, name), sel.querySelector('option[value="__new__"]'));
+    sel.value = name; prev = name;
+  });
+}
+
 function weightStoreFields(unit, storeVal, weightVal) {
   return `
       <input id="f-weight" type="text" inputmode="decimal" placeholder="الوزن (لو بالوزن)" autocomplete="off" value="${weightVal ? esc(weightVal) : ''}">
@@ -461,8 +519,7 @@ function weightStoreFields(unit, storeVal, weightVal) {
         <option value="g"${unit === 'g' ? ' selected' : ''}>جم</option>
       </select>
       <p class="hint wide-hint">لو اشتريته بالوزن اكتب الوزن، وأنا أحسبلك سعر الكيلو.</p>
-      <input class="wide" id="f-store" list="stores" placeholder="المكان (اختياري) مثلاً كارفور" autocomplete="off" value="${esc(storeVal)}">
-      <datalist id="stores">${storesCache.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+      ${storeSelect(storeVal)}
       ${catsDatalist()}`;
 }
 function readForm() {
@@ -567,6 +624,7 @@ function renderSheet(code, prod, hist) {
     </div>`;
 
   const nameEl = $('#p-name'), catEl = $('#p-cat');
+  bindStoreSelect();
   if (!isNew) {
     nameEl.addEventListener('change', async () => { await ensureProduct(code, nameEl.value.trim()); });
     catEl.addEventListener('change', async () => {
@@ -630,6 +688,7 @@ function renderEdit(code, rec) {
     const [p2, l2] = await Promise.all([getProduct(code), purchasesOf(code)]);
     renderSheet(code, p2, l2.sort(sortDesc));
   };
+  bindStoreSelect();
   $('#e-cancel').addEventListener('click', back);
   $('#edit').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -718,6 +777,10 @@ async function renderList() {
 /* ================= الإعدادات / النسخ الاحتياطي ================= */
 async function renderSettings() {
   const [prods, purchases] = await Promise.all([allProducts(), allPurchases()]);
+  await refreshStores();
+  const cnt = new Map(); purchases.forEach((x) => { if (x.store) cnt.set(x.store, (cnt.get(x.store) || 0) + 1); });
+  $('#places').innerHTML = storesCache.map((n) => `<li><span class="pn">${esc(n)} <small>${cnt.get(n) || 0} عملية</small></span>
+    <button class="x" data-ren="${esc(n)}" aria-label="تعديل الاسم">✎</button><button class="x" data-rm="${esc(n)}" aria-label="حذف">✕</button></li>`).join('');
   $('#st-products').textContent = prods.length;
   $('#st-purchases').textContent = purchases.length;
   let lb = null; try { lb = localStorage.getItem('lastBackup'); } catch (_) {}
@@ -741,7 +804,8 @@ async function saveFile(name, mime, text) {
 }
 async function exportJSON() {
   const [products, purchases] = await Promise.all([allProducts(), allPurchases()]);
-  const data = { app: 'asaary', version: 1, exportedAt: new Date().toISOString(), products, purchases };
+  const stores = (await allStoreRows()).map((r) => r.name);
+  const data = { app: 'asaary', version: 2, exportedAt: new Date().toISOString(), products, purchases, stores };
   if (await saveFile(`asaary-backup-${today()}.json`, 'application/json', JSON.stringify(data, null, 2))) {
     try { localStorage.setItem('lastBackup', today()); } catch (_) {}
     renderSettings();
@@ -766,8 +830,9 @@ async function importJSON(file) {
   if (!data || !Array.isArray(data.products) || !Array.isArray(data.purchases)) { toast('ده مش ملف نسخة احتياطية من التطبيق'); return; }
   const have = await allPurchases();
   const seen = new Set(have.map((p) => `${p.code}|${p.date}|${p.price}|${p.weight || 0}|${p.store || ''}`));
-  const t = db.transaction(['products', 'purchases'], 'readwrite');
-  const ps = t.objectStore('products'), pu = t.objectStore('purchases');
+  const t = db.transaction(['products', 'purchases', 'stores'], 'readwrite');
+  const ps = t.objectStore('products'), pu = t.objectStore('purchases'), st = t.objectStore('stores');
+  if (Array.isArray(data.stores)) data.stores.forEach((n) => { if (n) st.put({ name: String(n) }); });
   let addedP = 0;
   data.products.forEach((p) => { if (p && p.code) ps.put({ code: String(p.code), name: p.name || '', category: p.category || '', created: p.created || Date.now() }); });
   data.purchases.forEach((p) => {
@@ -778,7 +843,7 @@ async function importJSON(file) {
     seen.add(key);
     const rec = { code: String(p.code), price: Number(p.price), date: String(p.date), ts: p.ts || Date.now() };
     if (w) { rec.weight = w; rec.wunit = p.wunit === 'g' ? 'g' : 'kg'; }
-    if (p.store) rec.store = String(p.store);
+    if (p.store) { rec.store = String(p.store); st.put({ name: rec.store }); }
     pu.add(rec);
     addedP++;
   });
@@ -809,6 +874,21 @@ async function init() {
   $('#search').addEventListener('input', renderList);
   $('#list').addEventListener('click', (e) => { const b = e.target.closest('.item'); if (b) openProduct(b.dataset.code); });
   $('#chips').addEventListener('click', (e) => { const b = e.target.closest('.chip'); if (b) { catFilter = b.dataset.cat; renderList(); } });
+  $('#place-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const inp = $('#place-name'), n = inp.value.trim(); if (!n) return;
+    await putStoreRow(n); inp.value = ''; await renderSettings();
+  });
+  $('#places').addEventListener('click', async (e) => {
+    const rm = e.target.closest('[data-rm]'), rn = e.target.closest('[data-ren]');
+    if (rm) {
+      const n = rm.dataset.rm;
+      if (confirm(`تمسح "${n}" من القايمة؟ العمليات القديمة هتفضل محفوظة بالاسم ده.`)) { await removeStore(n); await renderSettings(); }
+    } else if (rn) {
+      const old = rn.dataset.ren, nn = (prompt('الاسم الجديد للمكان', old) || '').trim();
+      if (nn && nn !== old) { await renameStore(old, nn); await renderSettings(); toast('اتغيّر الاسم في القايمة وفي العمليات القديمة'); }
+    }
+  });
   $('#btn-export-json').addEventListener('click', exportJSON);
   $('#btn-export-csv').addEventListener('click', exportCSV);
   $('#btn-import').addEventListener('click', () => $('#file-import').click());
