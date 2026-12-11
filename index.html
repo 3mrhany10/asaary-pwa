@@ -1,0 +1,626 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0f766e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="أسعاري">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<title>أسعاري</title>
+<style>
+:root{
+  --bg:#f4f6f5; --card:#ffffff; --ink:#14201e; --muted:#62716e; --line:#e3e9e7;
+  --brand:#0f766e; --brand-ink:#ffffff; --accent:#f59e0b;
+  --up:#b42318; --up-bg:#fee4e2; --down:#067647; --down-bg:#d1fadf;
+  --shadow:0 8px 30px rgba(0,0,0,.18);
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0c1211; --card:#162120; --ink:#eaf2f0; --muted:#93a5a1; --line:#243431;
+    --brand:#14b8a6; --brand-ink:#04201d; --accent:#fbbf24;
+    --up:#fda29b; --up-bg:#4a1a16; --down:#75e0a7; --down-bg:#0f3a27;
+    --shadow:0 8px 30px rgba(0,0,0,.6);
+  }
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);
+  font-family:-apple-system,"SF Arabic","SF Pro Text",system-ui,"Segoe UI",Tahoma,sans-serif;
+  -webkit-text-size-adjust:100%;overscroll-behavior:none}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+#app{position:fixed;inset:0;display:flex;flex-direction:column}
+.views{flex:1;position:relative;min-height:0}
+.view{position:absolute;inset:0;display:none;flex-direction:column;min-height:0}
+.view.on{display:flex}
+
+/* ---------- scan ---------- */
+#view-scan{background:#000}
+#video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+.frame{position:absolute;left:50%;top:42%;width:min(84vw,360px);aspect-ratio:1.9;transform:translate(-50%,-50%);pointer-events:none;opacity:0;transition:opacity .2s}
+.running .frame{opacity:1}
+.frame i{position:absolute;width:34px;height:34px;border:4px solid #fff;border-radius:6px}
+.frame i:nth-child(1){top:0;right:0;border-left:0;border-bottom:0}
+.frame i:nth-child(2){top:0;left:0;border-right:0;border-bottom:0}
+.frame i:nth-child(3){bottom:0;right:0;border-left:0;border-top:0}
+.frame i:nth-child(4){bottom:0;left:0;border-right:0;border-top:0}
+.frame b{position:absolute;left:8%;right:8%;height:3px;background:var(--accent);border-radius:3px;top:10%;animation:sweep 2s ease-in-out infinite alternate;box-shadow:0 0 12px var(--accent)}
+@keyframes sweep{to{top:90%}}
+.scan-top{position:absolute;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top) + 14px) 16px 28px;
+  background:linear-gradient(#000a,#0000);color:#fff;text-align:center;font-weight:600}
+.scan-bottom{position:absolute;bottom:0;left:0;right:0;padding:40px 16px 18px;background:linear-gradient(#0000,#000b);
+  display:flex;flex-direction:column;align-items:center;gap:10px;color:#fff}
+#scan-msg{font-size:15px;text-align:center;max-width:32em;line-height:1.5}
+.btn{border:0;border-radius:14px;padding:13px 18px;font-weight:700;font-size:16px;background:var(--brand);color:var(--brand-ink)}
+.btn.ghost{background:rgba(255,255,255,.16);color:#fff;backdrop-filter:blur(8px)}
+.btn.line{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.btn.danger{background:transparent;color:var(--up);border:1px solid var(--line)}
+.btn:active{transform:scale(.98)}
+.row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+
+/* ---------- pages ---------- */
+.page{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:calc(env(safe-area-inset-top) + 16px) 16px 24px}
+h1{margin:0 0 12px;font-size:24px}
+h3{margin:18px 0 8px;font-size:15px;color:var(--muted);font-weight:600}
+.search{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--card);margin-bottom:12px}
+.item{display:flex;align-items:center;gap:12px;width:100%;text-align:right;background:var(--card);border:1px solid var(--line);
+  border-radius:14px;padding:12px 14px;margin-bottom:8px}
+.item .t{flex:1;min-width:0}
+.item .n{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .c{font-size:12px;color:var(--muted);direction:ltr;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .p{text-align:left;white-space:nowrap}
+.item .p b{display:block;font-size:17px}
+.item .p span{font-size:12px;color:var(--muted)}
+.empty{color:var(--muted);text-align:center;padding:40px 10px;line-height:1.8}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.card p{margin:0 0 8px;line-height:1.6;color:var(--muted);font-size:14px}
+.kv{display:flex;justify-content:space-between;padding:6px 0;font-size:15px}
+.kv span:first-child{color:var(--muted)}
+.stack{display:flex;flex-direction:column;gap:10px}
+
+/* ---------- tab bar ---------- */
+nav{display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;background:none;padding:9px 0 8px;display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--muted);font-size:12px;font-weight:600}
+nav button svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+nav button.on{color:var(--brand)}
+
+/* ---------- sheet ---------- */
+#backdrop{position:fixed;inset:0;background:#0008;opacity:0;pointer-events:none;transition:opacity .2s;z-index:10}
+#backdrop.on{opacity:1;pointer-events:auto}
+#sheet{position:fixed;left:0;right:0;bottom:0;max-height:88dvh;background:var(--bg);border-radius:22px 22px 0 0;z-index:11;
+  transform:translateY(105%);transition:transform .25s ease;box-shadow:var(--shadow);display:flex;flex-direction:column}
+#sheet.on{transform:none}
+#sheet-in{overflow:auto;-webkit-overflow-scrolling:touch;padding:10px 16px calc(env(safe-area-inset-bottom) + 18px)}
+.grab{width:42px;height:5px;border-radius:5px;background:var(--line);margin:0 auto 12px}
+.name{width:100%;border:0;background:transparent;font-size:22px;font-weight:800;padding:4px 0;outline:none}
+.code{font-size:12px;color:var(--muted);direction:ltr;text-align:right;word-break:break-all;margin-bottom:10px}
+.last{background:var(--brand);color:var(--brand-ink);border-radius:16px;padding:16px;margin:6px 0 10px}
+.last small{display:block;opacity:.85;font-size:13px}
+.last .big{font-size:36px;font-weight:800;line-height:1.2;margin:2px 0}
+.last.new{background:var(--card);color:var(--ink);border:1px dashed var(--line)}
+.stats{display:flex;gap:8px;margin-bottom:12px}
+.stats div{flex:1;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 10px;font-size:12px;color:var(--muted)}
+.stats b{display:block;color:var(--ink);font-size:15px;margin-top:2px}
+form.buy{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px}
+form.buy input{padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--card);width:100%;min-width:0}
+form.buy .btn,form.buy input.wide{grid-column:1/-1}
+.tag-new{display:inline-block;background:var(--accent);color:#1f1300;font-weight:800;font-size:12px;padding:3px 10px;border-radius:99px}
+.hint{color:var(--muted);font-size:14px;line-height:1.6;margin:4px 0 12px}
+.hist{list-style:none;margin:0;padding:0}
+.hist li{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:6px}
+.hist .d{flex:1;font-size:14px}
+.hist .d small{color:var(--muted);display:block;font-size:12px}
+.hist .pr{font-weight:700}
+.badge{font-size:12px;font-weight:700;padding:3px 8px;border-radius:99px;white-space:nowrap}
+.badge.up{background:var(--up-bg);color:var(--up)}
+.badge.down{background:var(--down-bg);color:var(--down)}
+.x{border:0;background:none;color:var(--muted);font-size:18px;padding:2px 6px}
+.sheet-actions{display:flex;gap:10px;margin-top:14px}
+.sheet-actions .btn{flex:1}
+#toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 84px);transform:translate(-50%,20px);background:#111c;color:#fff;
+  padding:11px 16px;border-radius:12px;max-width:88vw;text-align:center;opacity:0;pointer-events:none;transition:.25s;z-index:20;backdrop-filter:blur(8px);font-size:15px;line-height:1.5}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="views">
+    <!-- مسح -->
+    <section class="view on" id="view-scan">
+      <video id="video" playsinline muted autoplay></video>
+      <div class="frame"><i></i><i></i><i></i><i></i><b></b></div>
+      <div class="scan-top">وجّه الكاميرا على الباركود (أو الـ QR)</div>
+      <div class="scan-bottom">
+        <div id="scan-msg"></div>
+        <div class="row">
+          <button class="btn" id="btn-start">ابدأ المسح</button>
+          <button class="btn ghost" id="btn-manual">إدخال كود يدوي</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- المنتجات -->
+    <section class="view" id="view-list">
+      <div class="page">
+        <h1>المنتجات</h1>
+        <input class="search" id="search" type="search" placeholder="دوّر بالاسم أو الكود" autocomplete="off">
+        <div id="list"></div>
+      </div>
+    </section>
+
+    <!-- إعدادات -->
+    <section class="view" id="view-settings">
+      <div class="page">
+        <h1>الإعدادات</h1>
+        <div class="card">
+          <div class="kv"><span>عدد المنتجات</span><b id="st-products">0</b></div>
+          <div class="kv"><span>عدد عمليات الشراء</span><b id="st-purchases">0</b></div>
+          <div class="kv"><span>آخر نسخة احتياطية</span><b id="st-backup">لسه</b></div>
+          <div class="kv"><span>حماية التخزين</span><b id="st-persist">—</b></div>
+        </div>
+        <h3>نسخة احتياطية</h3>
+        <div class="card">
+          <p>البيانات محفوظة على موبايلك بس. خد نسخة كل فترة (احفظها في Files أو ابعتها لنفسك)، عشان لو الموبايل ضاع أو التطبيق اتمسح.</p>
+          <div class="stack">
+            <button class="btn" id="btn-export-json">حفظ نسخة احتياطية (JSON)</button>
+            <button class="btn line" id="btn-export-csv">تصدير جدول (CSV)</button>
+            <button class="btn line" id="btn-import">استرجاع من نسخة احتياطية</button>
+            <input type="file" id="file-import" accept=".json,application/json" hidden>
+          </div>
+        </div>
+        <h3>منطقة خطر</h3>
+        <button class="btn danger" id="btn-wipe" style="width:100%">مسح كل البيانات</button>
+      </div>
+    </section>
+  </div>
+
+  <nav>
+    <button data-view="scan" class="on">
+      <svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M4 12h16"/></svg>
+      مسح
+    </button>
+    <button data-view="list">
+      <svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>
+      المنتجات
+    </button>
+    <button data-view="settings">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5h0a1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      الإعدادات
+    </button>
+  </nav>
+</div>
+
+<div id="backdrop"></div>
+<div id="sheet" role="dialog" aria-modal="true"><div id="sheet-in"></div></div>
+<div id="toast"></div>
+
+<script src="zxing.min.js"></script>
+<script>
+(() => {
+'use strict';
+
+/* ================= أدوات صغيرة ================= */
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// بيحوّل الأرقام العربية (٠١٢) والفاصلة (٫ ،) لأرقام عادية
+function parseNum(str) {
+  const s = String(str || '')
+    .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+    .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+    .replace(/[٫,،]/g, '.')
+    .replace(/[^\d.]/g, '');
+  const n = parseFloat(s);
+  return Number.isFinite(n) ? n : NaN;
+}
+const fmt = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' ج';
+const pad = (n) => String(n).padStart(2, '0');
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const parseDate = (s) => { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, (m || 1) - 1, d || 1); };
+const fmtDate = (s) => parseDate(s).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', year: 'numeric' });
+function ago(s) {
+  const t = parseDate(today()), d = parseDate(s);
+  const days = Math.round((t - d) / 86400000);
+  if (days <= 0) return 'النهاردة';
+  if (days === 1) return 'امبارح';
+  if (days < 30) return `من ${days} يوم`;
+  if (days < 365) return `من ${Math.round(days / 30)} شهر`;
+  return `من ${(days / 365).toFixed(1).replace(/\.0$/, '')} سنة`;
+}
+const sortDesc = (a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.ts || 0) - (a.ts || 0));
+
+let toastT;
+function toast(msg, ms = 3200) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('on');
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), ms);
+}
+
+/* ================= قاعدة البيانات (IndexedDB) ================= */
+let db;
+const reqP = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+function openDB() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('asaary', 1);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      d.createObjectStore('products', { keyPath: 'code' });
+      d.createObjectStore('purchases', { keyPath: 'id', autoIncrement: true }).createIndex('code', 'code');
+    };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+const store = (n, mode = 'readonly') => db.transaction(n, mode).objectStore(n);
+const getProduct = (code) => reqP(store('products').get(code));
+const putProduct = (p) => reqP(store('products', 'readwrite').put(p));
+const allProducts = () => reqP(store('products').getAll());
+const allPurchases = () => reqP(store('purchases').getAll());
+const purchasesOf = (code) => reqP(store('purchases').index('code').getAll(code));
+const addPurchase = (p) => reqP(store('purchases', 'readwrite').add(p));
+const delPurchase = (id) => reqP(store('purchases', 'readwrite').delete(id));
+function txDone(t) { return new Promise((res, rej) => { t.oncomplete = res; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); }
+
+async function ensureProduct(code, name) {
+  const cur = await getProduct(code);
+  if (!cur) return putProduct({ code, name: name || '', created: Date.now() });
+  if (name !== undefined && name !== cur.name) return putProduct({ ...cur, name });
+}
+async function deleteProduct(code) {
+  const list = await purchasesOf(code);
+  const t = db.transaction(['products', 'purchases'], 'readwrite');
+  t.objectStore('products').delete(code);
+  const ps = t.objectStore('purchases');
+  list.forEach((p) => ps.delete(p.id));
+  await txDone(t);
+}
+async function wipeAll() {
+  const t = db.transaction(['products', 'purchases'], 'readwrite');
+  t.objectStore('products').clear(); t.objectStore('purchases').clear();
+  await txDone(t);
+}
+
+/* ================= الماسح ================= */
+let reader = null, scanning = false, sheetOpen = false, curView = 'scan', lastCode = '', lastAt = 0;
+
+function setScanUI(state, err) {
+  const root = $('#view-scan'), msg = $('#scan-msg'), btn = $('#btn-start');
+  root.classList.toggle('running', state === 'running');
+  btn.style.display = state === 'running' || state === 'starting' ? 'none' : '';
+  if (state === 'starting') msg.textContent = 'بشغّل الكاميرا…';
+  else if (state === 'running') msg.textContent = '';
+  else if (state === 'error') {
+    const n = err && err.name;
+    msg.textContent = n === 'NotAllowedError' ? 'الكاميرا مرفوضة. افتح إعدادات الآيفون ← التطبيق وسمح بالكاميرا.'
+      : n === 'NotFoundError' ? 'مفيش كاميرا متاحة.'
+      : !window.isSecureContext ? 'الكاميرا بتشتغل بس لو التطبيق مفتوح من رابط HTTPS.'
+      : 'مقدرتش أشغّل الكاميرا. جرّب تاني.';
+  } else msg.textContent = 'اضغط ابدأ المسح';
+}
+
+function buildReader() {
+  const Z = window.ZXing;
+  const hints = new Map();
+  hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [
+    Z.BarcodeFormat.QR_CODE, Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8,
+    Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.UPC_E, Z.BarcodeFormat.CODE_128, Z.BarcodeFormat.CODE_39
+  ]);
+  // ملحوظة: متفعّلش TRY_HARDER، بيخلّي قراءة الـ QR من الفيديو تفشل في المكتبة دي
+  return new Z.BrowserMultiFormatReader(hints, 250);
+}
+
+async function startScan() {
+  if (scanning || sheetOpen || curView !== 'scan') return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { setScanUI('error'); return; }
+  scanning = true; setScanUI('starting');
+  try {
+    if (!reader) reader = buildReader();
+    await reader.decodeFromConstraints(
+      { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } },
+      $('#video'),
+      (result) => { if (result) onCode(result.getText()); }
+    );
+    if (scanning) setScanUI('running');
+  } catch (e) {
+    scanning = false; setScanUI('error', e);
+  }
+}
+function stopScan() {
+  try { reader && reader.reset(); } catch (_) {}
+  scanning = false; setScanUI('idle');
+}
+function onCode(text) {
+  const code = String(text || '').trim();
+  if (!code || sheetOpen) return;
+  const now = Date.now();
+  // نفس الكود مايتفتحش تاني على طول (لسه الكاميرا على المنتج بعد ما قفلت الشاشة)
+  if (code === lastCode && now - lastAt < 4000) return;
+  lastCode = code; lastAt = now;
+  if (navigator.vibrate) navigator.vibrate(60);
+  openProduct(code);
+}
+
+/* ================= الشاشة السفلية (تفاصيل المنتج) ================= */
+function showSheet() { sheetOpen = true; $('#backdrop').classList.add('on'); $('#sheet').classList.add('on'); }
+function closeSheet() {
+  sheetOpen = false; lastAt = Date.now();
+  $('#backdrop').classList.remove('on'); $('#sheet').classList.remove('on');
+  if (document.activeElement) document.activeElement.blur();
+  if (curView === 'scan') setTimeout(startScan, 250);
+  if (curView === 'list') renderList();
+}
+
+function changeText(prev, price) {
+  if (!prev) return `اتسجّل ${fmt(price)}`;
+  const diff = price - prev.price;
+  if (Math.abs(diff) < 0.005) return `اتسجّل ${fmt(price)} — نفس سعر آخر مرة`;
+  const pct = Math.abs(diff / prev.price * 100).toFixed(1).replace(/\.0$/, '');
+  return `اتسجّل ${fmt(price)} — ${diff > 0 ? 'زاد' : 'نقص'} ${fmt(Math.abs(diff))} (${pct}%) عن آخر مرة`;
+}
+
+async function openProduct(code) {
+  if (sheetOpen) return;
+  stopScan();
+  sheetOpen = true;
+  const [prod, listRaw] = await Promise.all([getProduct(code), purchasesOf(code)]);
+  renderSheet(code, prod, listRaw.sort(sortDesc));
+  showSheet();
+}
+
+function renderSheet(code, prod, hist) {
+  const last = hist[0];
+  const prices = hist.map((h) => h.price);
+  const min = prices.length ? Math.min(...prices) : 0, max = prices.length ? Math.max(...prices) : 0;
+  const minRow = hist.find((h) => h.price === min);
+
+  const lastBlock = last
+    ? `<div class="last"><small>آخر سعر اشتريت بيه</small><div class="big">${fmt(last.price)}</div>
+         <small>${esc(fmtDate(last.date))} · ${esc(ago(last.date))}</small></div>`
+    : `<div class="last new"><small>منتج جديد</small><div class="big" style="font-size:20px">لسه ماسجلتش له سعر</div></div>`;
+
+  const stats = hist.length > 1
+    ? `<div class="stats">
+         <div>أقل سعر<b>${fmt(min)}</b></div>
+         <div>أعلى سعر<b>${fmt(max)}</b></div>
+         <div>مرات الشراء<b>${hist.length}</b></div>
+       </div>` : '';
+
+  const histHtml = hist.map((h, i) => {
+    const older = hist[i + 1];
+    let badge = '';
+    if (older) {
+      const diff = h.price - older.price;
+      if (Math.abs(diff) >= 0.005) {
+        badge = `<span class="badge ${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '▲' : '▼'} ${fmt(Math.abs(diff))}</span>`;
+      }
+    }
+    return `<li><div class="d">${esc(fmtDate(h.date))}<small>${esc(ago(h.date))}</small></div>
+      ${badge}<span class="pr">${fmt(h.price)}</span>
+      <button class="x" data-del="${h.id}" aria-label="حذف">✕</button></li>`;
+  }).join('');
+
+  const isNew = hist.length === 0; // أول مرة يتعمله سكان (أو ملوش أي سعر متسجّل)
+
+  $('#sheet-in').innerHTML = isNew ? `
+    <div class="grab"></div>
+    <div class="tag-new">منتج جديد</div>
+    <h1 style="font-size:20px;margin:6px 0 2px">ضيف بيانات المنتج</h1>
+    <div class="code">${esc(code)}</div>
+    <p class="hint">الباركود ده لسه ماتسجّلش. اكتب اسم المنتج وسعره وتاريخ الشراء.</p>
+    <form class="buy" id="buy">
+      <input class="wide" id="p-name" placeholder="اسم المنتج" value="${esc(prod ? prod.name : '')}" autocomplete="off" required>
+      <input id="f-price" type="text" inputmode="decimal" placeholder="السعر" autocomplete="off" required>
+      <input id="f-date" type="date" value="${today()}">
+      <button class="btn" type="submit">حفظ المنتج</button>
+    </form>
+    <div class="sheet-actions">
+      <button class="btn line" id="s-close" type="button">إلغاء</button>
+    </div>` : `
+    <div class="grab"></div>
+    <input class="name" id="p-name" placeholder="اسم المنتج (اختياري)" value="${esc(prod ? prod.name : '')}" autocomplete="off">
+    <div class="code">${esc(code)}</div>
+    ${lastBlock}${stats}
+    <form class="buy" id="buy">
+      <input id="f-price" type="text" inputmode="decimal" placeholder="سعر الشراء" autocomplete="off" required>
+      <input id="f-date" type="date" value="${today()}">
+      <button class="btn" type="submit">سجّل شراء</button>
+    </form>
+    <h3>السجل</h3><ul class="hist">${histHtml}</ul>
+    <div class="sheet-actions">
+      <button class="btn line" id="s-close" type="button">إغلاق</button>
+      <button class="btn danger" id="s-del" type="button">حذف المنتج</button>
+    </div>`;
+
+  const nameEl = $('#p-name');
+  if (!isNew) nameEl.addEventListener('change', async () => { await ensureProduct(code, nameEl.value.trim()); });
+  else setTimeout(() => { if (sheetOpen && nameEl.isConnected && !nameEl.value) nameEl.focus(); }, 400);
+
+  $('#buy').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = nameEl.value.trim();
+    if (isNew && !name) { toast('اكتب اسم المنتج'); nameEl.focus(); return; }
+    const price = parseNum($('#f-price').value);
+    if (!(price > 0)) { toast('اكتب سعر صحيح'); return; }
+    const date = $('#f-date').value || today();
+    await ensureProduct(code, name);
+    await addPurchase({ code, price, date, ts: Date.now() });
+    const msg = isNew ? `اتضاف "${name}" — ${fmt(price)}` : changeText(last, price);
+    closeSheet(); toast(msg, 4500);
+  });
+
+  $('#s-close').addEventListener('click', closeSheet);
+  const del = $('#s-del');
+  if (del) del.addEventListener('click', async () => {
+    if (!confirm('تمسح المنتج ده وكل أسعاره؟')) return;
+    await deleteProduct(code); closeSheet(); toast('اتمسح');
+  });
+  $('#sheet-in').querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('تمسح السعر ده؟')) return;
+    await delPurchase(Number(b.dataset.del));
+    const [p2, l2] = await Promise.all([getProduct(code), purchasesOf(code)]);
+    renderSheet(code, p2, l2.sort(sortDesc));
+  }));
+}
+
+function openManual() {
+  if (sheetOpen) return;
+  stopScan(); sheetOpen = true;
+  $('#sheet-in').innerHTML = `
+    <div class="grab"></div>
+    <h1 style="font-size:20px">إدخال كود يدوي</h1>
+    <form id="man" class="stack">
+      <input class="search" id="man-code" dir="ltr" placeholder="الكود (اللي مكتوب في الـ QR أو الباركود)" autocomplete="off" style="margin:0" required>
+      <button class="btn" type="submit">فتح</button>
+      <button class="btn line" type="button" id="man-cancel">إلغاء</button>
+    </form>`;
+  showSheet();
+  $('#man-cancel').addEventListener('click', closeSheet);
+  $('#man').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const c = $('#man-code').value.trim(); if (!c) return;
+    sheetOpen = false; openProduct(c);
+  });
+  setTimeout(() => $('#man-code') && $('#man-code').focus(), 300);
+}
+
+/* ================= قائمة المنتجات ================= */
+async function renderList() {
+  const [prods, purchases] = await Promise.all([allProducts(), allPurchases()]);
+  const byCode = new Map();
+  purchases.forEach((p) => { (byCode.get(p.code) || byCode.set(p.code, []).get(p.code)).push(p); });
+  const codes = new Set([...prods.map((p) => p.code), ...byCode.keys()]);
+  const nameOf = new Map(prods.map((p) => [p.code, p.name]));
+  const q = $('#search').value.trim().toLowerCase();
+
+  const rows = [...codes].map((code) => {
+    const hist = (byCode.get(code) || []).sort(sortDesc);
+    return { code, name: nameOf.get(code) || '', last: hist[0] };
+  }).filter((r) => !q || r.name.toLowerCase().includes(q) || r.code.toLowerCase().includes(q))
+    .sort((a, b) => ((b.last && b.last.date) || '').localeCompare((a.last && a.last.date) || ''));
+
+  const box = $('#list');
+  if (!rows.length) {
+    box.innerHTML = `<div class="empty">${q ? 'مفيش نتيجة.' : 'لسه مفيش منتجات.<br>اعمل مسح لأول QR وسجّل سعره.'}</div>`;
+    return;
+  }
+  box.innerHTML = rows.map((r) => `
+    <button class="item" data-code="${esc(r.code)}">
+      <div class="t"><div class="n">${esc(r.name || 'منتج بدون اسم')}</div><div class="c">${esc(r.code)}</div></div>
+      <div class="p">${r.last ? `<b>${fmt(r.last.price)}</b><span>${esc(ago(r.last.date))}</span>` : '<span>بدون سعر</span>'}</div>
+    </button>`).join('');
+}
+
+/* ================= الإعدادات / النسخ الاحتياطي ================= */
+async function renderSettings() {
+  const [prods, purchases] = await Promise.all([allProducts(), allPurchases()]);
+  $('#st-products').textContent = prods.length;
+  $('#st-purchases').textContent = purchases.length;
+  let lb = null; try { lb = localStorage.getItem('lastBackup'); } catch (_) {}
+  $('#st-backup').textContent = lb ? `${fmtDate(lb)} (${ago(lb)})` : 'لسه';
+  let persisted = null;
+  try { persisted = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : null; } catch (_) {}
+  $('#st-persist').textContent = persisted === null ? 'غير معروف' : persisted ? 'مفعّلة ✓' : 'عادية';
+}
+
+async function saveFile(name, mime, text) {
+  const file = new File([text], name, { type: mime });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); return true; }
+    catch (e) { if (e && e.name === 'AbortError') return false; }
+  }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a'); a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  return true;
+}
+async function exportJSON() {
+  const [products, purchases] = await Promise.all([allProducts(), allPurchases()]);
+  const data = { app: 'asaary', version: 1, exportedAt: new Date().toISOString(), products, purchases };
+  if (await saveFile(`asaary-backup-${today()}.json`, 'application/json', JSON.stringify(data, null, 2))) {
+    try { localStorage.setItem('lastBackup', today()); } catch (_) {}
+    renderSettings();
+  }
+}
+async function exportCSV() {
+  const [products, purchases] = await Promise.all([allProducts(), allPurchases()]);
+  const names = new Map(products.map((p) => [p.code, p.name]));
+  const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = ['code,name,price,date'].concat(
+    purchases.sort(sortDesc).map((p) => [q(p.code), q(names.get(p.code) || ''), p.price, p.date].join(','))
+  );
+  await saveFile(`asaary-${today()}.csv`, 'text/csv', '﻿' + lines.join('\n'));
+}
+async function importJSON(file) {
+  let data;
+  try { data = JSON.parse(await file.text()); } catch (_) { toast('الملف مش صالح'); return; }
+  if (!data || !Array.isArray(data.products) || !Array.isArray(data.purchases)) { toast('ده مش ملف نسخة احتياطية من التطبيق'); return; }
+  const have = await allPurchases();
+  const seen = new Set(have.map((p) => `${p.code}|${p.date}|${p.price}`));
+  const t = db.transaction(['products', 'purchases'], 'readwrite');
+  const ps = t.objectStore('products'), pu = t.objectStore('purchases');
+  let addedP = 0;
+  data.products.forEach((p) => { if (p && p.code) ps.put({ code: String(p.code), name: p.name || '', created: p.created || Date.now() }); });
+  data.purchases.forEach((p) => {
+    if (!p || !p.code || !(Number(p.price) > 0) || !p.date) return;
+    const key = `${p.code}|${p.date}|${Number(p.price)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    pu.add({ code: String(p.code), price: Number(p.price), date: String(p.date), ts: p.ts || Date.now() });
+    addedP++;
+  });
+  await txDone(t);
+  toast(`اتسترجع ${addedP} عملية شراء`);
+  renderSettings();
+}
+
+/* ================= التنقل ================= */
+function showView(name) {
+  curView = name;
+  document.querySelectorAll('.view').forEach((v) => v.classList.toggle('on', v.id === 'view-' + name));
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.view === name));
+  if (name === 'scan') startScan(); else stopScan();
+  if (name === 'list') renderList();
+  if (name === 'settings') renderSettings();
+}
+
+/* ================= تشغيل ================= */
+async function init() {
+  try { db = await openDB(); }
+  catch (e) { toast('مش قادر أفتح التخزين. جرّب تقفل وتفتح التطبيق.', 8000); return; }
+
+  document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => { if (!sheetOpen) showView(b.dataset.view); }));
+  $('#btn-start').addEventListener('click', startScan);
+  $('#btn-manual').addEventListener('click', openManual);
+  $('#backdrop').addEventListener('click', closeSheet);
+  $('#search').addEventListener('input', renderList);
+  $('#list').addEventListener('click', (e) => { const b = e.target.closest('.item'); if (b) openProduct(b.dataset.code); });
+  $('#btn-export-json').addEventListener('click', exportJSON);
+  $('#btn-export-csv').addEventListener('click', exportCSV);
+  $('#btn-import').addEventListener('click', () => $('#file-import').click());
+  $('#file-import').addEventListener('change', async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) await importJSON(f); });
+  $('#btn-wipe').addEventListener('click', async () => {
+    if (!confirm('هتمسح كل المنتجات والأسعار نهائياً. متأكد؟')) return;
+    if (!confirm('آخر تأكيد: مفيش رجعة لو مفيش نسخة احتياطية.')) return;
+    await wipeAll(); toast('اتمسح كل شيء'); renderSettings();
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stopScan(); else if (curView === 'scan' && !sheetOpen) startScan();
+  });
+
+  // نطلب من المتصفح يحمي البيانات من المسح التلقائي
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (_) {}
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+  startScan();
+}
+init();
+})();
+</script>
+</body>
+</html>
