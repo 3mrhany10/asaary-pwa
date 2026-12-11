@@ -1,6 +1,6 @@
 // Service worker: يحفظ التطبيق على الموبايل عشان يشتغل من غير نت.
 // لو غيّرت أي ملف، زوّد رقم النسخة هنا عشان الموبايل يحدّث نفسه.
-const CACHE = 'asaary-v8';
+const CACHE = 'asaary-v9';
 const ASSETS = [
   './',
   'index.html',

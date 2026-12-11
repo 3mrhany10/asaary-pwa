@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#0f766e">
+<meta name="color-scheme" content="light dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -26,11 +27,13 @@
     --shadow:0 8px 30px rgba(0,0,0,.6);
   }
 }
+:root{color-scheme:light dark}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);
   font-family:-apple-system,"SF Arabic","SF Pro Text",system-ui,"Segoe UI",Tahoma,sans-serif;
   -webkit-text-size-adjust:100%;overscroll-behavior:none}
-button,input{font:inherit;color:inherit}
+button,input,select{font:inherit;color:inherit}
+select option{background:var(--card);color:var(--ink)}
 button{cursor:pointer}
 #app{position:fixed;inset:0;display:flex;flex-direction:column}
 .views{flex:1;position:relative;min-height:0}
@@ -128,6 +131,9 @@ form.buy select{padding:12px;border-radius:12px;border:1px solid var(--line);bac
 .place-add input{flex:1;min-width:0;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--card)}
 .place-add .btn{padding:12px 18px}
 form.buy select.wide{grid-column:1/-1}
+form.buy input,form.buy select{height:48px}
+form.buy input[type=date]{-webkit-appearance:none;appearance:none;display:block;max-width:100%;text-align:center}
+form.buy input[type=date]::-webkit-date-and-time-value{text-align:center;margin:0}
 .chart-card{margin-top:12px}.chart-card h3{margin:0 0 6px}
 .chart{width:100%;height:auto;display:block}
 .chart .grid{stroke:var(--line);stroke-width:1}
