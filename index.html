@@ -499,7 +499,6 @@ async function openProduct(code, grams = 0) {
 // ---- الأماكن ----
 let storesCache = [];
 let catsCache = [];
-const DEFAULT_CATS = ['ألبان', 'خضار', 'فاكهة', 'لحوم ودواجن', 'مخبوزات', 'مشروبات', 'معلبات', 'منظفات', 'أخرى'];
 async function refreshStores() {
   const [all, prods, rows] = await Promise.all([allPurchases(), allProducts(), allStoreRows()]);
   const n = new Map();
@@ -507,9 +506,28 @@ async function refreshStores() {
   storesCache = rows.map((r) => r.name).sort((x, y) => (n.get(y) || 0) - (n.get(x) || 0) || x.localeCompare(y, 'ar'));
   const c = new Map();
   prods.forEach((p) => { if (p.category) c.set(p.category, (c.get(p.category) || 0) + 1); });
-  catsCache = [...c.entries()].sort((x, y) => y[1] - x[1]).map((e) => e[0]).concat(DEFAULT_CATS.filter((d) => !c.has(d)));
+  catsCache = [...c.entries()].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0], 'ar')).map((e) => e[0]);
 }
-const catsDatalist = () => `<datalist id="cats">${catsCache.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`;
+function catSelect(selected, cls) {
+  const list = catsCache.slice();
+  if (selected && !list.includes(selected)) list.push(selected);
+  return `<select class="${cls}" id="p-cat" aria-label="التصنيف">
+      <option value="">التصنيف (اختياري)</option>
+      ${list.map((x) => `<option value="${esc(x)}"${x === selected ? ' selected' : ''}>${esc(x)}</option>`).join('')}
+      <option value="__new__">＋ تصنيف جديد…</option>
+    </select>`;
+}
+function bindCatSelect() {
+  const sel = $('#p-cat'); if (!sel) return;
+  let prev = sel.value;
+  sel.addEventListener('change', () => {
+    if (sel.value !== '__new__') { prev = sel.value; return; }
+    const name = (prompt('اسم التصنيف الجديد (مثلاً ألبان)') || '').trim();
+    if (name && ![...sel.options].some((o) => o.value === name)) sel.insertBefore(new Option(name, name), sel.querySelector('option[value="__new__"]'));
+    sel.value = name || prev; prev = sel.value;
+    sel.dispatchEvent(new Event('change')); // عشان زرار الحفظ يتحدّث
+  });
+}
 function storeDefault(last) {
   let v = ''; try { v = localStorage.getItem('lastStore') || ''; } catch (_) {}
   v = v || (last && last.store) || '';
@@ -583,8 +601,7 @@ function weightStoreFields(unit, storeVal, weightVal, useScale) {
         <option value="g"${u === 'g' ? ' selected' : ''}>جم</option>
       </select>
       <p class="hint wide-hint">${hint}</p>
-      ${storeSelect(storeVal)}
-      ${catsDatalist()}`;
+      ${storeSelect(storeVal)}`;
 }
 function readForm() {
   const wRaw = $('#f-weight').value.trim();
@@ -661,7 +678,7 @@ function renderSheet(code, prod, hist) {
     <p class="hint">الباركود ده لسه ماتسجّلش. اكتب اسم المنتج وسعره وتاريخ الشراء.</p>
     <form class="buy" id="buy">
       <input class="wide" id="p-name" placeholder="اسم المنتج" value="${esc(prod ? prod.name : '')}" autocomplete="off" required>
-      <input class="wide" id="p-cat" list="cats" placeholder="التصنيف (اختياري) مثلاً ألبان" value="${esc(prod ? prod.category || '' : '')}" autocomplete="off">
+      ${catSelect(prod ? prod.category || '' : '', 'wide')}
       <input id="f-price" type="text" inputmode="decimal" placeholder="السعر اللي دفعته" autocomplete="off" required>
       <input id="f-date" type="date" value="${today()}">
       ${weightStoreFields(defUnit, defStore, '', true)}
@@ -672,7 +689,7 @@ function renderSheet(code, prod, hist) {
     </div>` : `
     <div class="grab"></div>
     <input class="name" id="p-name" placeholder="اسم المنتج (اختياري)" value="${esc(prod ? prod.name : '')}" autocomplete="off">
-    <input class="cat" id="p-cat" list="cats" placeholder="التصنيف (اختياري) مثلاً ألبان" value="${esc(prod ? prod.category || '' : '')}" autocomplete="off">
+    ${catSelect(prod ? prod.category || '' : '', 'cat')}
     <button class="btn save-details" id="save-details" type="button" style="display:none">حفظ التعديلات</button>
     <div class="code">${esc(showCode(code))}</div>
     ${lastBlock}${stats}
@@ -691,6 +708,7 @@ function renderSheet(code, prod, hist) {
 
   const nameEl = $('#p-name'), catEl = $('#p-cat');
   bindStoreSelect();
+  bindCatSelect();
   if (!isNew) {
     // التعديل مابيتحفظش لوحده: بيظهر زرار "حفظ التعديلات" أول ما تغيّر الاسم أو التصنيف
     const saveBtn = $('#save-details');
